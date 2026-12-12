@@ -19,6 +19,7 @@ export const DEFAULT_ARROW_TUNING = {
   trailColor: '#38e6ad',
   trailGap: 0,
   trailNoise: 25,
+  trailDispersion: 55,
   autoFireDelay: 0.3,
   delayVariation: 15,
   shotSpread: 0.14,
@@ -83,6 +84,7 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
   ] },
   { label: 'Trail', fields: [
     { key: 'trailNoise', label: 'Trail noise', min: 0, max: 100, step: 1, unit: '%' },
+    { key: 'trailDispersion', label: 'Smoke dispersion', min: 0, max: 100, step: 1, unit: '%' },
     { key: 'trailGap', label: 'Trail gap', min: 0, max: 1.5, step: 0.01, unit: 'u' },
     { key: 'trailLength', label: 'Trail length', min: 0, max: 200, step: 1, unit: '%' },
     { key: 'trailWidth', label: 'Trail width', min: 0, max: 0.2, step: 0.001, unit: 'u' },

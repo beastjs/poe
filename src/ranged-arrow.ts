@@ -1,14 +1,19 @@
-import { createRangedHitReaction } from './ranged-hit-reaction'
-import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
-import svModelUrl from './lib/models/sv.glb?url'
-import { createSplinterPool } from './hit-splinters'
 import * as THREE from 'three'
 import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './arrow-tuning'
+import { createSplinterPool } from './hit-splinters'
+import svModelUrl from './lib/models/sv.glb?url'
+import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
+import { createRangedHitReaction } from './ranged-hit-reaction'
 
 const TRAIL_SAMPLES = 18
 const SHAFT_LENGTH = 0.22
 const BODY_LENGTH: Record<ProjectileShape, number> = {
-  arrow: 0.30, shaft: SHAFT_LENGTH, cross: 0.30, bullet: 0.17, dart: 0.335, trail: 0,
+  arrow: 0.3,
+  shaft: SHAFT_LENGTH,
+  cross: 0.3,
+  bullet: 0.17,
+  dart: 0.335,
+  trail: 0
 }
 
 function trailHeadAt(head: number, distance: number, from: THREE.Vector3, to: THREE.Vector3, height: number) {
@@ -21,10 +26,26 @@ function trailHeadAt(head: number, distance: number, from: THREE.Vector3, to: TH
   // Solve for distance along the curved trail, rather than a fraction of shot time.
   for (let i = 0; i < 4; i++) {
     const endSpeed = speed(end)
-    const estimate = (head - end) * (endSpeed + 4 * speed((head + end) * 0.5) + headSpeed) / 6
+    const estimate = ((head - end) * (endSpeed + 4 * speed((head + end) * 0.5) + headSpeed)) / 6
     end = THREE.MathUtils.clamp(end + (estimate - distance) / Math.max(1e-6, endSpeed), 0, head)
   }
   return end
+}
+
+function plumeVariation(position: number, seed: number) {
+  const cell = Math.floor(position)
+  const hash = (n: number) => {
+    const value = Math.sin(n * 127.1 + seed * 31.7) * 43758.5453
+    return value - Math.floor(value)
+  }
+  return THREE.MathUtils.lerp(hash(cell), hash(cell + 1), THREE.MathUtils.smoothstep(position, cell, cell + 1))
+}
+
+type TrailAnchor = {
+  mesh?: THREE.Mesh
+  point: THREE.Vector3
+  vertices: THREE.Vector3
+  barycentric: THREE.Vector3
 }
 
 function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3) {
@@ -41,20 +62,24 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   const shaft = new THREE.CylinderGeometry(0.012, 0.012, SHAFT_LENGTH, 8)
   const tip = new THREE.ConeGeometry(0.032, 0.09, 8)
   const crossBlade = new THREE.BufferGeometry()
-  crossBlade.setAttribute('position', new THREE.Float32BufferAttribute([
-    -0.046, -0.095, 0, 0.046, -0.095, 0, 0, 0, 0,
-  ], 3))
+  crossBlade.setAttribute(
+    'position',
+    new THREE.Float32BufferAttribute([-0.046, -0.095, 0, 0.046, -0.095, 0, 0, 0, 0], 3)
+  )
   crossBlade.computeBoundingSphere()
   // Silhouettes for the preview, sharing the same tip anchor and flight physics.
-  const bullet = new THREE.LatheGeometry([
-    new THREE.Vector2(0, -0.17),
-    new THREE.Vector2(0.034, -0.17),
-    new THREE.Vector2(0.039, -0.14),
-    new THREE.Vector2(0.039, -0.067),
-    new THREE.Vector2(0.031, -0.026),
-    new THREE.Vector2(0.017, -0.007),
-    new THREE.Vector2(0, 0),
-  ], 12)
+  const bullet = new THREE.LatheGeometry(
+    [
+      new THREE.Vector2(0, -0.17),
+      new THREE.Vector2(0.034, -0.17),
+      new THREE.Vector2(0.039, -0.14),
+      new THREE.Vector2(0.039, -0.067),
+      new THREE.Vector2(0.031, -0.026),
+      new THREE.Vector2(0.017, -0.007),
+      new THREE.Vector2(0, 0)
+    ],
+    12
+  )
   const dart = new THREE.CylinderGeometry(0.016, 0.026, 0.25, 5)
   const dartTip = new THREE.ConeGeometry(0.023, 0.09, 5)
   const dartCollar = new THREE.CylinderGeometry(0.038, 0.025, 0.039, 5)
@@ -69,7 +94,12 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   slab.lineTo(-0.28, 0.24)
   slab.closePath()
   const targetBody = new THREE.ExtrudeGeometry(slab, {
-    depth: 0.24, bevelEnabled: true, bevelThickness: 0.038, bevelSize: 0.035, bevelSegments: 2, steps: 1,
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.038,
+    bevelSize: 0.035,
+    bevelSegments: 2,
+    steps: 1
   }).translate(0, 0, -0.12)
   const targetRing = new THREE.RingGeometry(0.147, 0.162, 40)
   const bullseye = new THREE.CircleGeometry(0.042, 24)
@@ -81,12 +111,18 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   const marking = new THREE.MeshBasicMaterial({ color: 0x8fa7aa, side: THREE.DoubleSide })
   // A translucent tube for the preview. Its local origin is the mouth.
   const launcher = new THREE.Group()
-  const tubeLength = 0.30
+  const tubeLength = 0.3
   const tubeGeometry = new THREE.CylinderGeometry(0.095, 0.095, tubeLength, 24, 1, true)
   tubeGeometry.rotateX(Math.PI / 2)
   const tubeMaterial = new THREE.MeshStandardMaterial({
-    color: 0x86d1c9, emissive: 0x377e77, emissiveIntensity: 0.34,
-    roughness: 0.34, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide,
+    color: 0x86d1c9,
+    emissive: 0x377e77,
+    emissiveIntensity: 0.34,
+    roughness: 0.34,
+    transparent: true,
+    opacity: 0.32,
+    depthWrite: false,
+    side: THREE.DoubleSide
   })
   const tube = new THREE.Mesh(tubeGeometry, tubeMaterial)
   tube.position.z = -tubeLength / 2
@@ -97,7 +133,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   const board = new THREE.Group()
   const fallback = new THREE.Group()
   const hull = new THREE.Mesh(targetBody, [face, sides])
-  const rails = [-0.16, 0.16].map(x => {
+  const rails = [-0.16, 0.16].map((x) => {
     const rail = new THREE.Mesh(railGeometry, fixture)
     rail.position.set(x, 0, -0.035)
     return rail
@@ -135,35 +171,41 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   function loadSV() {
     if (sv || loadingSV || disposed) return
     loadingSV = true
-    void loadPracticeModel(svModelUrl).then(({ scene, animations }) => {
-      if (disposed) {
-        disposePracticeEnemy(scene)
-        return
-      }
-      svClip = animations.find(clip => clip.duration > 0)
-      if (svClip) {
-        svMixer = new THREE.AnimationMixer(scene)
-        svMixer.clipAction(svClip).play()
-        svMixer.setTime(0)
-      }
-      sv = fitPracticeEnemy(scene, 1.7)
-      sv.position.y = -DEFAULT_ARROW_TUNING.targetY
-      board.add(sv)
-      updateTargetTransform()
-      hitReaction = createRangedHitReaction(sv)
-      // The imported pose is static by default; leave room for brief torso and shoulder motion.
-      sv.traverse(node => {
-        if (!(node instanceof THREE.SkinnedMesh)) return
-        node.computeBoundingSphere()
-        if (node.boundingSphere) node.boundingSphere.radius *= 1.3
-        if (node.boundingBox) node.boundingBox.expandByScalar(node.boundingSphere ? node.boundingSphere.radius * 0.19 : 0)
+    void loadPracticeModel(svModelUrl)
+      .then(({ scene, animations }) => {
+        if (disposed) {
+          disposePracticeEnemy(scene)
+          return
+        }
+        svClip = animations.find((clip) => clip.duration > 0)
+        if (svClip) {
+          svMixer = new THREE.AnimationMixer(scene)
+          svMixer.clipAction(svClip).play()
+          svMixer.setTime(0)
+        }
+        sv = fitPracticeEnemy(scene, 1.7)
+        sv.position.y = -DEFAULT_ARROW_TUNING.targetY
+        board.add(sv)
+        updateTargetTransform()
+        hitReaction = createRangedHitReaction(sv)
+        // The imported pose is static by default; leave room for brief torso and shoulder motion.
+        sv.traverse((node) => {
+          if (!(node instanceof THREE.SkinnedMesh)) return
+          node.computeBoundingSphere()
+          if (node.boundingSphere) node.boundingSphere.radius *= 1.3
+          if (node.boundingBox)
+            node.boundingBox.expandByScalar(node.boundingSphere ? node.boundingSphere.radius * 0.19 : 0)
+        })
+        fallback.visible = false
+        updateTargetTransform()
+        if (group.visible) onTargetReady?.()
       })
-      fallback.visible = false
-      updateTargetTransform()
-      if (group.visible) onTargetReady?.()
-    }).catch(error => {
-      console.warn('Could not load SV; using the practice block.', error)
-    }).finally(() => { loadingSV = false })
+      .catch((error) => {
+        console.warn('Could not load SV; using the practice block.', error)
+      })
+      .finally(() => {
+        loadingSV = false
+      })
   }
 
   function setPositions(tuning: ArrowTuning) {
@@ -173,7 +215,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     barrelAxis.subVectors(board.position, launcher.position).y += 4 * tuning.arcHeight
     if (barrelAxis.lengthSq() < 1e-8) barrelAxis.copy(barrelForward)
     launcher.quaternion.setFromUnitVectors(barrelForward, barrelAxis.normalize())
-    const height = Math.max(0.04, tuning.targetY - 0.20)
+    const height = Math.max(0.04, tuning.targetY - 0.2)
     for (const rail of rails) {
       rail.scale.y = height
       rail.position.y = height * 0.5 - tuning.targetY
@@ -184,12 +226,23 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   setPositions(DEFAULT_ARROW_TUNING)
 
   const cast = new THREE.Raycaster()
-  const prev = new THREE.Vector3(), next = new THREE.Vector3(), segment = new THREE.Vector3()
-  const hitNormal = new THREE.Vector3(), boundsHit = new THREE.Vector3(), contactPoint = new THREE.Vector3()
+  const prev = new THREE.Vector3(),
+    next = new THREE.Vector3(),
+    segment = new THREE.Vector3()
+  const hitNormal = new THREE.Vector3(),
+    boundsHit = new THREE.Vector3(),
+    contactPoint = new THREE.Vector3()
   const cameraFront = camera.getWorldDirection(new THREE.Vector3()).negate().multiplyScalar(0.014)
 
-  function findContact(from: THREE.Vector3, to: THREE.Vector3, height: number,
-      start: number, end: number, flash?: THREE.Vector3) {
+  function findContact(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    height: number,
+    start: number,
+    end: number,
+    flash?: THREE.Vector3,
+    anchor?: TrailAnchor
+  ) {
     const subdivisions = Math.ceil((end - start) * 32)
     positionAt(start, height, from, to, prev)
     for (let i = 1; i <= subdivisions; i++) {
@@ -209,10 +262,20 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         }
         const hit = cast.intersectObject(sv ?? hull, Boolean(sv))[0]
         if (hit) {
+          if (anchor) {
+            anchor.point.copy(hit.point)
+            anchor.mesh = undefined
+            if (hit.object instanceof THREE.Mesh && hit.face && hit.barycoord) {
+              anchor.mesh = hit.object
+              anchor.vertices.set(hit.face.a, hit.face.b, hit.face.c)
+              anchor.barycentric.copy(hit.barycoord)
+            }
+          }
           if (flash) {
             contactPoint.copy(hit.point)
             flash.copy(hit.point).add(cameraFront)
-            if (hit.face) flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld), 0.035)
+            if (hit.face)
+              flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld), 0.035)
           }
           return THREE.MathUtils.lerp(start, end, (i - 1 + hit.distance / distance) / subdivisions)
         }
@@ -228,20 +291,21 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     const a = 4 * height
     const b = to.y - from.y + a
     const c = from.y - floor
-    const floorProgress = a > 1e-7
-      ? (b + Math.sqrt(b * b + 4 * a * c)) / (2 * a)
-      : b < 0 ? -c / b : Infinity
+    const floorProgress = a > 1e-7 ? (b + Math.sqrt(b * b + 4 * a * c)) / (2 * a) : b < 0 ? -c / b : Infinity
     return Math.min(1.5, floorProgress)
   }
 
   const contactRing = new THREE.RingGeometry(0.67, 1, 32)
   const indices: number[] = []
-  for (let i = 0; i < TRAIL_SAMPLES - 1; i++) indices.push(2*i, 2*i+1, 2*i+2, 2*i+1, 2*i+3, 2*i+2)
+  for (let i = 0; i < TRAIL_SAMPLES - 1; i++) indices.push(2 * i, 2 * i + 1, 2 * i + 2, 2 * i + 1, 2 * i + 3, 2 * i + 2)
 
   function createShot() {
     const bolt = new THREE.Group()
     const palette = [flightCore, flightAccent, crossMaterial, bulletMaterial] as const
-    const core = flightCore.clone(), accent = flightAccent.clone(), cross = crossMaterial.clone(), warm = bulletMaterial.clone()
+    const core = flightCore.clone(),
+      accent = flightAccent.clone(),
+      cross = crossMaterial.clone(),
+      warm = bulletMaterial.clone()
     const materials = [core, accent, cross, warm] as const
     function at(geometry: THREE.BufferGeometry, material: THREE.Material, y: number) {
       const mesh = new THREE.Mesh(geometry, material)
@@ -257,7 +321,11 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     const dartShape = new THREE.Group()
     dartShape.add(at(dart, core, -0.21), at(dartTip, core, -0.045), at(dartCollar, accent, -0.28))
     const shapes: Record<Exclude<ProjectileShape, 'trail'>, THREE.Object3D> = {
-      arrow: arrowShape, shaft: at(shaft, accent, -SHAFT_LENGTH / 2), cross: crossShape, bullet: at(bullet, warm, 0), dart: dartShape,
+      arrow: arrowShape,
+      shaft: at(shaft, accent, -SHAFT_LENGTH / 2),
+      cross: crossShape,
+      bullet: at(bullet, warm, 0),
+      dart: dartShape
     }
     bolt.add(...Object.values(shapes))
     const ribbon = new THREE.BufferGeometry()
@@ -274,13 +342,17 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     ribbon.setAttribute('edge', new THREE.BufferAttribute(edges, 1))
     ribbon.setIndex(indices)
     const glow = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      transparent: true,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      blending: THREE.AdditiveBlending,
       uniforms: {
         opacity: { value: 0 },
         tint: { value: new THREE.Color(0.22, 0.9, 0.68) },
         noiseAmount: { value: 0 },
         flowTime: { value: 0 },
-        seed: { value: 0 },
+        dispersion: { value: 0 },
+        seed: { value: 0 }
       },
       vertexShader: `
         attribute float weight;
@@ -303,6 +375,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         uniform vec3 tint;
         uniform float noiseAmount;
         uniform float flowTime;
+        uniform float dispersion;
         uniform float seed;
 
         float hash(vec3 p) {
@@ -326,37 +399,96 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
           float coverage = 1.;
           if (noiseAmount > 0.) {
             // Spatial noise stays pinned to the ribbon’s path, even as it grows.
-            vec3 p = vPoint * 18. + vec3(seed, flowTime * .72, -flowTime * .37);
+            vec3 p = vPoint * 14. + vec3(seed, flowTime * .72, -flowTime * .37);
             float body = noise3(p);
             float wisps = noise3(p * 2.2 + vec3(vEdge * .45, 3., 7.));
             float ridge = abs(vEdge - (body - .5) * .31);
             float mask = 1. - smoothstep(mix(.28, .64, wisps), 1., ridge);
             coverage = mix(1., mask * mix(.32, 1., body), noiseAmount);
           }
+          if (dispersion > 0.) {
+            vec3 puffPoint = vPoint * 13. + vec3(seed, -flowTime * .3, 11.);
+            float low = noise3(puffPoint);
+            float fine = noise3(puffPoint * 2.15 + 7.);
+            float density = smoothstep(.22, .69, low * .72 + fine * .28);
+            float edge = 1. - smoothstep(.16, 1., abs(vEdge));
+            // Spread light into a softer, patchy cloud as the ribbon loses cohesion.
+            coverage *= mix(1., edge * mix(.12, 1., density), dispersion);
+          }
           gl_FragColor = vec4(tint, opacity * vWeight * vWeight * coverage);
         }
-      `,
+      `
     })
     const trail = new THREE.Mesh(ribbon, glow)
     trail.frustumCulled = false
-    const burst = new THREE.Mesh(contactRing, new THREE.MeshBasicMaterial({
-      color: 0xaaffed, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
-    }))
+    const burst = new THREE.Mesh(
+      contactRing,
+      new THREE.MeshBasicMaterial({
+        color: 0xaaffed,
+        transparent: true,
+        opacity: 0,
+        depthWrite: false,
+        blending: THREE.AdditiveBlending
+      })
+    )
     burst.quaternion.copy(camera.quaternion)
     bolt.visible = trail.visible = burst.visible = false
     group.add(bolt, trail, burst)
-    return { bolt, shapes, materials, palette, trail, positions, burst, start: -Infinity, tuning: DEFAULT_ARROW_TUNING, from: new THREE.Vector3(), to: new THREE.Vector3(), aimProgress: 1, maxProgress: 1.5, progress: 0, endedAt: Infinity, hit: false }
+    return {
+      bolt,
+      shapes,
+      materials,
+      palette,
+      trail,
+      positions,
+      burst,
+      start: -Infinity,
+      tuning: DEFAULT_ARROW_TUNING,
+      from: new THREE.Vector3(),
+      to: new THREE.Vector3(),
+      aimProgress: 1,
+      maxProgress: 1.5,
+      progress: 0,
+      endedAt: Infinity,
+      hit: false,
+      anchor: {
+        point: new THREE.Vector3(),
+        vertices: new THREE.Vector3(),
+        barycentric: new THREE.Vector3()
+      } as TrailAnchor
+    }
   }
 
   const shots: ReturnType<typeof createShot>[] = []
-  const sample = new THREE.Vector3(), tangent = new THREE.Vector3(), side = new THREE.Vector3()
+  const sample = new THREE.Vector3(),
+    tangent = new THREE.Vector3(),
+    side = new THREE.Vector3()
+  const deformed = new THREE.Vector3(), vertex = new THREE.Vector3(), anchorOffset = new THREE.Vector3()
+
+  function getTrailAnchor(anchor: TrailAnchor, result: THREE.Vector3) {
+    const { mesh, point, vertices, barycentric } = anchor
+    if (!mesh) return result.copy(point)
+    result.copy(mesh.getVertexPosition(vertices.x, vertex)).multiplyScalar(barycentric.x)
+    result.addScaledVector(mesh.getVertexPosition(vertices.y, vertex), barycentric.y)
+    result.addScaledVector(mesh.getVertexPosition(vertices.z, vertex), barycentric.z)
+    return result.applyMatrix4(mesh.matrixWorld)
+  }
   const up = new THREE.Vector3(0, 1, 0)
-  const forward = new THREE.Vector3(), aimSide = new THREE.Vector3(), aimUp = new THREE.Vector3()
+  const forward = new THREE.Vector3(),
+    aimSide = new THREE.Vector3(),
+    aimUp = new THREE.Vector3()
   const fallbackAxis = new THREE.Vector3(1, 0, 0)
   const white = new THREE.Color(0xffffff)
-  const streakVelocity = new THREE.Vector3(), streakOrigin = new THREE.Vector3()
+  const streakVelocity = new THREE.Vector3(),
+    streakOrigin = new THREE.Vector3()
 
-  function shedLaunchStreaks(from: THREE.Vector3, to: THREE.Vector3, tint: THREE.Color, now: number, tuning: ArrowTuning) {
+  function shedLaunchStreaks(
+    from: THREE.Vector3,
+    to: THREE.Vector3,
+    tint: THREE.Color,
+    now: number,
+    tuning: ArrowTuning
+  ) {
     const count = Math.round(tuning.launchStreakCount)
     if (count <= 0) return
     const axis = directionAt(0, tuning.arcHeight, from, to)
@@ -369,10 +501,22 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       const spread = maxSpread * Math.sqrt((i + 0.5) / count)
       const variety = 0.5 + 0.5 * Math.sin(i * 12.47 + now * 0.013)
       streakOrigin.copy(from).addScaledVector(axis, 0.012)
-      streakVelocity.copy(axis).addScaledVector(aimSide, spread * Math.cos(angle))
-        .addScaledVector(aimUp, spread * Math.sin(angle)).normalize().multiplyScalar(0.9 + 1.2 * variety)
-      launchStreaks.add(streakOrigin, streakVelocity, now, tuning.launchStreakLife * (0.67 + 0.33 * variety),
-        0.055 + 0.11 * variety, 0.005 + 0.003 * variety, 0.67 + 0.28 * variety, tint)
+      streakVelocity
+        .copy(axis)
+        .addScaledVector(aimSide, spread * Math.cos(angle))
+        .addScaledVector(aimUp, spread * Math.sin(angle))
+        .normalize()
+        .multiplyScalar(0.9 + 1.2 * variety)
+      launchStreaks.add(
+        streakOrigin,
+        streakVelocity,
+        now,
+        tuning.launchStreakLife * (0.67 + 0.33 * variety),
+        0.055 + 0.11 * variety,
+        0.005 + 0.003 * variety,
+        0.67 + 0.28 * variety,
+        tint
+      )
     }
     launchStreaks.flush()
   }
@@ -403,8 +547,12 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     },
     setPositions,
     launch(now: number, tuning = DEFAULT_ARROW_TUNING) {
-      let shot = shots.find(candidate => candidate.start === -Infinity || now - candidate.endedAt >=
-        1_000 * Math.max(candidate.tuning.trailFade, candidate.hit ? candidate.tuning.hitLife : 0))
+      let shot = shots.find(
+        (candidate) =>
+          candidate.start === -Infinity ||
+          now - candidate.endedAt >=
+            1_000 * Math.max(candidate.tuning.trailFade, candidate.hit ? candidate.tuning.hitLife : 0)
+      )
       if (!shot) {
         if (shots.length >= 48) return
         shot = createShot()
@@ -437,25 +585,26 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       shot.progress = 0
       shot.endedAt = Infinity
       shot.hit = false
+      shot.anchor.mesh = undefined
     },
     update(now: number) {
       if (!group.visible) return false
       if (sv && svMixer && svClip) {
         hitReaction?.clearOverlay()
         animationStartedAt ??= now
-        svMixer.setTime((now - animationStartedAt) / 1_000 % svClip.duration)
+        svMixer.setTime(((now - animationStartedAt) / 1_000) % svClip.duration)
         sv.updateMatrixWorld(true)
       }
       let reactionAlive = hitReaction?.update(now) ?? false
       let landed = false
       let live = launchStreaks.update(now)
       for (const shot of shots) {
-        const { bolt, burst, trail, start, positions, tuning, from, to, aimProgress, maxProgress } = shot
-        if (start === -Infinity || now < start) continue
-        const msPerProgress = tuning.flightTime * 1000 / aimProgress
+        const { burst, start, tuning, from, to, aimProgress, maxProgress } = shot
+        if (start === -Infinity || now < start || shot.endedAt !== Infinity) continue
+        const msPerProgress = (tuning.flightTime * 1000) / aimProgress
         if (shot.endedAt === Infinity) {
           const nextProgress = Math.min(maxProgress, (now - start) / msPerProgress)
-          const contact = findContact(from, to, tuning.arcHeight, shot.progress, nextProgress, burst.position)
+          const contact = findContact(from, to, tuning.arcHeight, shot.progress, nextProgress, burst.position, shot.anchor)
           shot.progress = contact ?? nextProgress
           if (contact !== undefined || nextProgress >= maxProgress) {
             shot.endedAt = start + shot.progress * msPerProgress
@@ -467,14 +616,19 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
           }
         }
 
+      }
+      if (landed) reactionAlive = hitReaction?.update(now) ?? false
+      for (const shot of shots) {
+        const { bolt, burst, trail, start, positions, tuning, from, to } = shot
+        if (start === -Infinity || now < start) continue
         const endAge = Math.max(0, now - shot.endedAt)
         const hitMs = tuning.hitLife * 1000
         const trailMs = tuning.trailFade * 1000
         const flying = shot.endedAt === Infinity
         bolt.visible = flying && tuning.shape !== 'trail'
         burst.visible = shot.hit && endAge < hitMs && tuning.hitGlow > 0 && tuning.hitSize > 0
-        trail.visible = (flying || endAge < trailMs) &&
-          tuning.trailLength > 0 && tuning.trailWidth > 0 && tuning.trailGlow > 0
+        trail.visible =
+          (flying || endAge < trailMs) && tuning.trailLength > 0 && tuning.trailWidth > 0 && tuning.trailGlow > 0
         live ||= flying || burst.visible || trail.visible
         const head = shot.progress
         if (flying) {
@@ -487,13 +641,38 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
           burst.material.opacity = (1 - fade) ** 2 * tuning.hitGlow
         }
         if (!trail.visible) continue
-        const lead = trailHeadAt(head, BODY_LENGTH[tuning.shape] + tuning.trailGap, from, to, tuning.arcHeight)
+        const lead = trailHeadAt(head, (shot.hit ? 0 : BODY_LENGTH[tuning.shape]) + tuning.trailGap, from, to, tuning.arcHeight)
+        if (shot.hit) {
+          positionAt(head, tuning.arcHeight, from, to, sample)
+          anchorOffset.subVectors(getTrailAnchor(shot.anchor, deformed), sample)
+        }
         const tail = Math.max(0, lead - tuning.trailLength / 100)
+        const fadeProgress = flying || trailMs <= 0 ? 0 : Math.min(1, endAge / trailMs)
+        // Begin the drift on the first post-contact frame, then keep moving through the fade.
+        const dispersion = (tuning.trailDispersion / 100) * fadeProgress
+        const trailUniforms = trail.material.uniforms
+        const seed: number = trailUniforms.seed.value
+        const span = lead - tail
+        const plumeScale = Math.min(1, span * 8)
         for (let i = 0; i < TRAIL_SAMPLES; i++) {
           const t = i / (TRAIL_SAMPLES - 1)
           const progress = THREE.MathUtils.lerp(tail, lead, t)
           positionAt(progress, tuning.arcHeight, from, to, sample)
-          side.crossVectors(directionAt(progress, tuning.arcHeight, from, to), view).normalize().multiplyScalar(tuning.trailWidth * t)
+          side.crossVectors(directionAt(progress, tuning.arcHeight, from, to), view).normalize()
+          const pin = shot.hit ? THREE.MathUtils.smoothstep(t, 0.56, 1) : 0
+          if (pin > 0) sample.addScaledVector(anchorOffset, pin)
+          let width = tuning.trailWidth * t
+          if (dispersion > 0) {
+            // Each patch drifts on its own in a fixed direction, never oscillating.
+            const patch = plumeVariation(progress * 10, seed)
+            const drift = plumeVariation(progress * 5, seed + 19)
+            const lift = plumeVariation(progress * 7, seed + 37)
+            const amount = dispersion * plumeScale * (1.12 - 0.26 * t) * (1 - pin)
+            sample.addScaledVector(side, (drift - 0.5) * 0.38 * amount)
+            sample.y += (0.03 + 0.18 * lift) * amount
+            width *= 1 + amount * (2.2 + 2.8 * patch)
+          }
+          side.multiplyScalar(width)
           positions.setXYZ(i * 2, sample.x - side.x, sample.y - side.y, sample.z - side.z)
           positions.setXYZ(i * 2 + 1, sample.x + side.x, sample.y + side.y, sample.z + side.z)
         }
@@ -501,10 +680,10 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         // Keep the last ribbon in place when the body disappears. Ease its opacity
         // independently, so the first frame after impact doesn't look like a cut.
         const fade = flying ? 1 : 1 - THREE.MathUtils.smoothstep(endAge, 0, trailMs)
-        trail.material.uniforms.opacity.value = tuning.trailGlow * fade
-        trail.material.uniforms.flowTime.value = (now - start) / 1_000
+        trailUniforms.dispersion.value = dispersion
+        trailUniforms.opacity.value = tuning.trailGlow * fade * (1 - dispersion * 0.42)
+        trailUniforms.flowTime.value = (now - start) / 1_000
       }
-      if (landed) reactionAlive = hitReaction?.update(now) ?? false
       return live || reactionAlive || Boolean(svMixer)
     },
     clear() {
@@ -512,6 +691,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       launchStreaks.clear()
       for (const shot of shots) {
         shot.start = -Infinity
+        shot.anchor.mesh = undefined
         shot.bolt.visible = shot.trail.visible = shot.burst.visible = false
       }
     },
@@ -527,10 +707,37 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         trail.geometry.dispose()
         trail.material.dispose()
         burst.material.dispose()
-        materials.forEach(material => material.dispose())
+        materials.forEach((material) => material.dispose())
       }
-      for (const geometry of [shaft, tip, crossBlade, bullet, dart, dartTip, dartCollar, targetBody, targetRing, bullseye, contactRing, railGeometry, footGeometry, tubeGeometry]) geometry.dispose()
-      for (const material of [flightCore, flightAccent, crossMaterial, bulletMaterial, fixture, face, sides, marking, tubeMaterial]) material.dispose()
-    },
+      for (const geometry of [
+        shaft,
+        tip,
+        crossBlade,
+        bullet,
+        dart,
+        dartTip,
+        dartCollar,
+        targetBody,
+        targetRing,
+        bullseye,
+        contactRing,
+        railGeometry,
+        footGeometry,
+        tubeGeometry
+      ])
+        geometry.dispose()
+      for (const material of [
+        flightCore,
+        flightAccent,
+        crossMaterial,
+        bulletMaterial,
+        fixture,
+        face,
+        sides,
+        marking,
+        tubeMaterial
+      ])
+        material.dispose()
+    }
   }
 }
