@@ -1,3 +1,5 @@
+import { DEFAULT_ARROW_TUNING, autoFireDelayMs, type ArrowTuning } from './arrow-tuning'
+import { createRangedArrow } from './ranged-arrow'
 import type { SlashContact } from './hit-splinters'
 import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 import * as THREE from 'three'
@@ -27,9 +29,14 @@ export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
   flashFadePower: 2,
 }
 
+export type LabEffect = 'fire' | 'slash' | 'arrow'
+
 export interface ImpactScene {
   burst(tuning?: ImpactTuning): void
-  setSlashTargets(enabled: boolean): void
+  setEffect(effect: LabEffect): void
+  shootArrow(): void
+  setArrowTuning(tuning: ArrowTuning): void
+  setArrowAutoFire(enabled: boolean): void
   slashTarget(index: number): void
   setSlashTuning(tuning: SlashTuning): void
   setPaused(paused: boolean): void
@@ -91,13 +98,19 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const shockwave = createShockwave()
   const debris = createDebris()
   const sword = createMagicSlash(camera, renderer, () => renderer.render(scene, camera))
-  scene.add(sword.group)
+  const arrow = createRangedArrow(camera)
+  scene.add(sword.group, arrow.group)
   shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
   sparks.points.renderOrder = 2
   flash.renderOrder = 3
   scene.add(debris.mesh, shockwave.mesh, smoke.mesh, sparks.points, flash, smoke.glareMesh)
 
+  let effect: LabEffect = 'fire'
+  let arrowTuning = DEFAULT_ARROW_TUNING
+  let arrowAutoFire = false
+  let lastAutoShot = -Infinity
+  let delayRoll = 0
   let slashTuning = DEFAULT_SLASH_TUNING
   let smokeEnabled = true
   let explosionEnabled = false
@@ -132,7 +145,14 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const waveAlive = explosionEnabled && shockwave.update(now)
     const debrisAlive = explosionEnabled && debris.update(now)
     const slashAlive = sword.update(now)
-    if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive || slashAlive) frame = requestAnimationFrame(draw)
+    if (arrowAutoFire && now - lastAutoShot >= autoFireDelayMs(arrowTuning, delayRoll)) {
+      arrow.launch(now, arrowTuning)
+      // Never queue missed shots if a tab or frame stalls.
+      lastAutoShot = now
+      delayRoll = Math.random() * 2 - 1
+    }
+    const arrowAlive = arrow.update(now)
+    if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive || slashAlive || arrowAlive || arrowAutoFire) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
 
@@ -173,7 +193,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
 
   return {
     burst(tuning = DEFAULT_IMPACT_TUNING) {
-      if (pausedTime !== null || sword.group.visible) return
+      if (pausedTime !== null || effect !== 'fire') return
       cancelFrame()
       const wallTime = performance.now()
       startedAt = wallTime - timeOffset
@@ -190,8 +210,32 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       }
       draw(wallTime)
     },
-    setSlashTargets(enabled) {
-      if (enabled === sword.group.visible) return
+    setArrowTuning(tuning) {
+      arrowTuning = tuning
+      arrow.setPositions(tuning)
+      if (effect === 'arrow') renderer.render(scene, camera)
+    },
+    setArrowAutoFire(enabled) {
+      if (!enabled) {
+        arrowAutoFire = false
+        return
+      }
+      if (effect !== 'arrow' || pausedTime !== null || arrowAutoFire) return
+      arrowAutoFire = true
+      lastAutoShot = -Infinity
+      cancelFrame()
+      draw(performance.now())
+    },
+    shootArrow() {
+      if (pausedTime !== null || effect !== 'arrow') return
+      cancelFrame()
+      const wallTime = performance.now()
+      arrow.launch(Math.max(lastFrameTime, wallTime - timeOffset), arrowTuning)
+      draw(wallTime)
+    },
+    setEffect(next) {
+      if (next === effect) return
+      effect = next
       cancelFrame()
       plainFlash = false
       flash.visible = false
@@ -199,7 +243,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       smoke.clear()
       shockwave.clear()
       debris.clear()
-      sword.setEnabled(enabled)
+      arrowAutoFire = false
+      arrow.clear()
+      arrow.group.visible = next === 'arrow'
+      sword.setEnabled(next === 'slash')
       renderer.render(scene, camera)
     },
     slashTarget,
@@ -253,6 +300,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       shockwave.dispose()
       debris.dispose()
       sword.dispose()
+      arrow.dispose()
       flashGeometry.dispose()
       flashMaterial.dispose()
       floorGeometry.dispose()

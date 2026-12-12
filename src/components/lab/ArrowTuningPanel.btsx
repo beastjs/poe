@@ -1,0 +1,43 @@
+import ScrubField from '../ui/scrubfield.btsx'
+import { ARROW_CONTROL_GROUPS, DEFAULT_ARROW_TUNING, isProjectileShape, PROJECTILE_SHAPES, type ArrowTuning } from '../../arrow-tuning'
+
+module
+  interface ArrowPanelProps {
+    tuning: ArrowTuning
+    revision: number
+    onChange: (tuning: ArrowTuning) => void
+    onReset: () => void
+  }
+
+props { tuning, revision, onChange, onReset }: ArrowPanelProps
+
+section(class="grid gap-3 p-4" aria-label="Ranged Arrow tuning")
+  div(class="flex items-center justify-between gap-2")
+    h2(class="font-semibold") Ranged Arrow
+    button(type="button" onClick={onReset} class="rounded-md border border-neutral-700 px-3 py-1 text-sm hover:bg-neutral-800") Reset
+  p(class="text-xs text-neutral-400") Move the markers live: X is sideways, Y is height, and Z is depth. Arrows keep their original path, but can miss a moving target.
+  section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-2" aria-label="Projectile")
+    label(class="flex items-center justify-between gap-2 text-sm text-neutral-200")
+      span Projectile Shape
+      select(value={tuning.shape} onChange={(event) => { const shape = event.currentTarget.value; if (isProjectileShape(shape)) onChange({ ...tuning, shape }); }} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+        each shape in PROJECTILE_SHAPES key shape.value
+          option(value={shape.value}) #{shape.label}
+    label(class="flex items-center justify-between gap-2 text-sm text-neutral-200")
+      span Projectile Color
+      input(type="color" value={tuning.projectileColor} onInput={(event) => onChange({ ...tuning, projectileColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+    // p(class="text-xs text-neutral-400") Trail Only hides the projectile body. Shape changes apply to the next shot.
+  each group in ARROW_CONTROL_GROUPS key group.label
+    section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-2" aria-label={group.label})
+      h3(class="text-sm font-semibold text-neutral-200") #{group.label}
+      if group.label === 'Trail'
+        div(class="grid gap-1.5")
+          label(class="flex items-center justify-between gap-2 text-sm text-neutral-200")
+            span Trail Color
+            input(type="color" value={tuning.trailColor} onInput={(event) => onChange({ ...tuning, trailColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+          p(class="text-xs text-neutral-400") Trail Fade sets how long the glow lingers after the projectile disappears.
+      if group.label === 'Auto Fire'
+        p(class="text-xs text-neutral-400") Delay variation changes the time between shots. Zero keeps it steady.
+      if group.label === 'Flight'
+        p(class="text-xs text-neutral-400") Shot spread varies the aim per shot. Zero keeps the path repeatable.
+      each field in group.fields key field.key + ":" + revision
+        ScrubField(label={field.label} value={tuning[field.key]} defaultValue={DEFAULT_ARROW_TUNING[field.key]} min={field.min} max={field.max} step={field.step} suffix={field.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => onChange({ ...tuning, [field.key]: value })})

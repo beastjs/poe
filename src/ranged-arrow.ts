@@ -1,0 +1,449 @@
+import { createSplinterPool } from './hit-splinters'
+import * as THREE from 'three'
+import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './arrow-tuning'
+
+const TRAIL_SAMPLES = 18
+const SHAFT_LENGTH = 0.22
+const BODY_LENGTH: Record<ProjectileShape, number> = {
+  arrow: 0.30, shaft: SHAFT_LENGTH, cross: 0.30, bullet: 0.17, dart: 0.335, trail: 0,
+}
+
+function trailHeadAt(head: number, distance: number, from: THREE.Vector3, to: THREE.Vector3, height: number) {
+  if (distance <= 0) return head
+  const horizontal = Math.hypot(to.x - from.x, to.z - from.z)
+  const y = to.y - from.y
+  const speed = (t: number) => Math.hypot(horizontal, y + 4 * height * (1 - 2 * t))
+  const headSpeed = speed(head)
+  let end = Math.max(0, head - distance / Math.max(1e-6, headSpeed))
+  // Solve for distance along the curved trail, rather than a fraction of shot time.
+  for (let i = 0; i < 4; i++) {
+    const endSpeed = speed(end)
+    const estimate = (head - end) * (endSpeed + 4 * speed((head + end) * 0.5) + headSpeed) / 6
+    end = THREE.MathUtils.clamp(end + (estimate - distance) / Math.max(1e-6, endSpeed), 0, head)
+  }
+  return end
+}
+
+function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3) {
+  out.lerpVectors(from, to, t)
+  out.y += height * 4 * t * (1 - t)
+  return out
+}
+
+export function createRangedArrow(camera: THREE.Camera) {
+  const group = new THREE.Group()
+  group.visible = false
+  const launchStreaks = createSplinterPool('blade')
+  group.add(launchStreaks.mesh)
+  const shaft = new THREE.CylinderGeometry(0.012, 0.012, SHAFT_LENGTH, 8)
+  const tip = new THREE.ConeGeometry(0.032, 0.09, 8)
+  const crossBlade = new THREE.BufferGeometry()
+  crossBlade.setAttribute('position', new THREE.Float32BufferAttribute([
+    -0.046, -0.095, 0, 0.046, -0.095, 0, 0, 0, 0,
+  ], 3))
+  crossBlade.computeBoundingSphere()
+  // Silhouettes for the preview, sharing the same tip anchor and flight physics.
+  const bullet = new THREE.LatheGeometry([
+    new THREE.Vector2(0, -0.17),
+    new THREE.Vector2(0.034, -0.17),
+    new THREE.Vector2(0.039, -0.14),
+    new THREE.Vector2(0.039, -0.067),
+    new THREE.Vector2(0.031, -0.026),
+    new THREE.Vector2(0.017, -0.007),
+    new THREE.Vector2(0, 0),
+  ], 12)
+  const dart = new THREE.CylinderGeometry(0.016, 0.026, 0.25, 5)
+  const dartTip = new THREE.ConeGeometry(0.023, 0.09, 5)
+  const dartCollar = new THREE.CylinderGeometry(0.038, 0.025, 0.039, 5)
+  const crossMaterial = new THREE.MeshBasicMaterial({ color: 0xe9fff9, side: THREE.DoubleSide })
+  const bulletMaterial = new THREE.MeshBasicMaterial({ color: 0xf8cc95 })
+  const flightCore = new THREE.MeshBasicMaterial({ color: 0xe9fff9 })
+  const flightAccent = new THREE.MeshBasicMaterial({ color: 0x60efc4 })
+  const slab = new THREE.Shape()
+  slab.moveTo(-0.28, -0.24)
+  slab.lineTo(0.28, -0.24)
+  slab.lineTo(0.28, 0.24)
+  slab.lineTo(-0.28, 0.24)
+  slab.closePath()
+  const targetBody = new THREE.ExtrudeGeometry(slab, {
+    depth: 0.24, bevelEnabled: true, bevelThickness: 0.038, bevelSize: 0.035, bevelSegments: 2, steps: 1,
+  }).translate(0, 0, -0.12)
+  const targetRing = new THREE.RingGeometry(0.147, 0.162, 40)
+  const bullseye = new THREE.CircleGeometry(0.042, 24)
+  const railGeometry = new THREE.BoxGeometry(0.059, 1, 0.085)
+  const footGeometry = new THREE.BoxGeometry(0.53, 0.072, 0.31)
+  const fixture = new THREE.MeshStandardMaterial({ color: 0x46545d, roughness: 0.68, metalness: 0.18 })
+  const face = new THREE.MeshStandardMaterial({ color: 0x354f58, roughness: 0.72, metalness: 0.15 })
+  const sides = new THREE.MeshStandardMaterial({ color: 0x65777e, roughness: 0.64, metalness: 0.18 })
+  const marking = new THREE.MeshBasicMaterial({ color: 0x8fa7aa, side: THREE.DoubleSide })
+  // A translucent tube for the preview. Its local origin is the mouth.
+  const launcher = new THREE.Group()
+  const tubeLength = 0.30
+  const tubeGeometry = new THREE.CylinderGeometry(0.095, 0.095, tubeLength, 24, 1, true)
+  tubeGeometry.rotateX(Math.PI / 2)
+  const tubeMaterial = new THREE.MeshStandardMaterial({
+    color: 0x86d1c9, emissive: 0x377e77, emissiveIntensity: 0.34,
+    roughness: 0.34, transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide,
+  })
+  const tube = new THREE.Mesh(tubeGeometry, tubeMaterial)
+  tube.position.z = -tubeLength / 2
+  launcher.add(tube)
+  const barrelForward = new THREE.Vector3(0, 0, 1)
+  const barrelAxis = new THREE.Vector3()
+
+  const board = new THREE.Group()
+  const hull = new THREE.Mesh(targetBody, [face, sides])
+  const rails = [-0.16, 0.16].map(x => {
+    const rail = new THREE.Mesh(railGeometry, fixture)
+    rail.position.set(x, 0, -0.035)
+    return rail
+  })
+  const foot = new THREE.Mesh(footGeometry, sides)
+  foot.position.z = -0.035
+  board.add(hull, ...rails, foot)
+  for (const sign of [-1, 1]) {
+    const ring = new THREE.Mesh(targetRing, marking)
+    const dot = new THREE.Mesh(bullseye, flightAccent)
+    ring.position.z = dot.position.z = sign * 0.16
+    board.add(ring, dot)
+  }
+
+  const fill = new THREE.HemisphereLight(0xe8f8ff, 0x65818a, 1.8)
+  const key = new THREE.DirectionalLight(0xf4fbff, 2.2)
+  key.position.set(2, 3, 5)
+  group.add(launcher, board, fill, key)
+
+  function setPositions(tuning: ArrowTuning) {
+    launcher.position.set(tuning.launchX, tuning.launchY, tuning.launchZ)
+    board.position.set(tuning.targetX, tuning.targetY, tuning.targetZ)
+    barrelAxis.subVectors(board.position, launcher.position).y += 4 * tuning.arcHeight
+    if (barrelAxis.lengthSq() < 1e-8) barrelAxis.copy(barrelForward)
+    launcher.quaternion.setFromUnitVectors(barrelForward, barrelAxis.normalize())
+    const height = Math.max(0.04, tuning.targetY - 0.20)
+    for (const rail of rails) {
+      rail.scale.y = height
+      rail.position.y = height * 0.5 - tuning.targetY
+    }
+    foot.position.y = 0.036 - tuning.targetY
+    board.updateMatrixWorld(true)
+  }
+  setPositions(DEFAULT_ARROW_TUNING)
+
+  const cast = new THREE.Raycaster()
+  const prev = new THREE.Vector3(), next = new THREE.Vector3(), segment = new THREE.Vector3()
+  const hitNormal = new THREE.Vector3()
+  const cameraFront = camera.getWorldDirection(new THREE.Vector3()).negate().multiplyScalar(0.014)
+
+  function findContact(from: THREE.Vector3, to: THREE.Vector3, height: number,
+      start: number, end: number, flash?: THREE.Vector3) {
+    const subdivisions = Math.ceil((end - start) * 32)
+    positionAt(start, height, from, to, prev)
+    for (let i = 1; i <= subdivisions; i++) {
+      const t = THREE.MathUtils.lerp(start, end, i / subdivisions)
+      positionAt(t, height, from, to, next)
+      segment.subVectors(next, prev)
+      const distance = segment.length()
+      if (distance > 1e-7) {
+        cast.set(prev, segment.multiplyScalar(1 / distance))
+        cast.far = distance
+        const hit = cast.intersectObject(hull, false)[0]
+        if (hit) {
+          if (flash) {
+            flash.copy(hit.point).add(cameraFront)
+            if (hit.face) flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hull.matrixWorld), 0.035)
+          }
+          return THREE.MathUtils.lerp(start, end, (i - 1 + hit.distance / distance) / subdivisions)
+        }
+      }
+      prev.copy(next)
+    }
+    return undefined
+  }
+
+  function missLimit(from: THREE.Vector3, to: THREE.Vector3, height: number) {
+    // Let a miss pass the aim point, but clear it when it reaches the floor.
+    const floor = 0.025
+    const a = 4 * height
+    const b = to.y - from.y + a
+    const c = from.y - floor
+    const floorProgress = a > 1e-7
+      ? (b + Math.sqrt(b * b + 4 * a * c)) / (2 * a)
+      : b < 0 ? -c / b : Infinity
+    return Math.min(1.5, floorProgress)
+  }
+
+  const contactRing = new THREE.RingGeometry(0.67, 1, 32)
+  const indices: number[] = []
+  for (let i = 0; i < TRAIL_SAMPLES - 1; i++) indices.push(2*i, 2*i+1, 2*i+2, 2*i+1, 2*i+3, 2*i+2)
+
+  function createShot() {
+    const bolt = new THREE.Group()
+    const palette = [flightCore, flightAccent, crossMaterial, bulletMaterial] as const
+    const core = flightCore.clone(), accent = flightAccent.clone(), cross = crossMaterial.clone(), warm = bulletMaterial.clone()
+    const materials = [core, accent, cross, warm] as const
+    function at(geometry: THREE.BufferGeometry, material: THREE.Material, y: number) {
+      const mesh = new THREE.Mesh(geometry, material)
+      mesh.position.y = y
+      return mesh
+    }
+    const arrowShape = new THREE.Group()
+    arrowShape.add(at(shaft, accent, -0.19), at(tip, core, -0.045))
+    const crossShape = new THREE.Group()
+    const crossSecond = at(crossBlade, cross, 0)
+    crossSecond.rotateY(Math.PI / 2)
+    crossShape.add(at(shaft, accent, -0.19), at(crossBlade, cross, 0), crossSecond)
+    const dartShape = new THREE.Group()
+    dartShape.add(at(dart, core, -0.21), at(dartTip, core, -0.045), at(dartCollar, accent, -0.28))
+    const shapes: Record<Exclude<ProjectileShape, 'trail'>, THREE.Object3D> = {
+      arrow: arrowShape, shaft: at(shaft, accent, -SHAFT_LENGTH / 2), cross: crossShape, bullet: at(bullet, warm, 0), dart: dartShape,
+    }
+    bolt.add(...Object.values(shapes))
+    const ribbon = new THREE.BufferGeometry()
+    const positions = new THREE.BufferAttribute(new Float32Array(TRAIL_SAMPLES * 6), 3).setUsage(THREE.DynamicDrawUsage)
+    ribbon.setAttribute('position', positions)
+    const weights = new Float32Array(TRAIL_SAMPLES * 2)
+    const edges = new Float32Array(TRAIL_SAMPLES * 2)
+    for (let i = 0; i < TRAIL_SAMPLES; i++) {
+      weights.fill(i / (TRAIL_SAMPLES - 1), i * 2, i * 2 + 2)
+      edges[i * 2] = -1
+      edges[i * 2 + 1] = 1
+    }
+    ribbon.setAttribute('weight', new THREE.BufferAttribute(weights, 1))
+    ribbon.setAttribute('edge', new THREE.BufferAttribute(edges, 1))
+    ribbon.setIndex(indices)
+    const glow = new THREE.ShaderMaterial({
+      transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+      uniforms: {
+        opacity: { value: 0 },
+        tint: { value: new THREE.Color(0.22, 0.9, 0.68) },
+        noiseAmount: { value: 0 },
+        flowTime: { value: 0 },
+        seed: { value: 0 },
+      },
+      vertexShader: `
+        attribute float weight;
+        attribute float edge;
+        varying float vWeight;
+        varying float vEdge;
+        varying vec3 vPoint;
+        void main() {
+          vWeight = weight;
+          vEdge = edge;
+          vPoint = position;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+        }
+      `,
+      fragmentShader: `
+        varying float vWeight;
+        varying float vEdge;
+        varying vec3 vPoint;
+        uniform float opacity;
+        uniform vec3 tint;
+        uniform float noiseAmount;
+        uniform float flowTime;
+        uniform float seed;
+
+        float hash(vec3 p) {
+          p = fract(p * .1031);
+          p += dot(p, p.yzx + 33.33);
+          return fract((p.x + p.y) * p.z);
+        }
+
+        float noise3(vec3 p) {
+          vec3 i = floor(p);
+          vec3 f = fract(p);
+          f = f * f * (3. - 2. * f);
+          float a = mix(hash(i), hash(i + vec3(1,0,0)), f.x);
+          float b = mix(hash(i + vec3(0,1,0)), hash(i + vec3(1,1,0)), f.x);
+          float c = mix(hash(i + vec3(0,0,1)), hash(i + vec3(1,0,1)), f.x);
+          float d = mix(hash(i + vec3(0,1,1)), hash(i + vec3(1,1,1)), f.x);
+          return mix(mix(a,b,f.y), mix(c,d,f.y), f.z);
+        }
+
+        void main() {
+          float coverage = 1.;
+          if (noiseAmount > 0.) {
+            // Spatial noise stays pinned to the ribbon’s path, even as it grows.
+            vec3 p = vPoint * 18. + vec3(seed, flowTime * .72, -flowTime * .37);
+            float body = noise3(p);
+            float wisps = noise3(p * 2.2 + vec3(vEdge * .45, 3., 7.));
+            float ridge = abs(vEdge - (body - .5) * .31);
+            float mask = 1. - smoothstep(mix(.28, .64, wisps), 1., ridge);
+            coverage = mix(1., mask * mix(.32, 1., body), noiseAmount);
+          }
+          gl_FragColor = vec4(tint, opacity * vWeight * vWeight * coverage);
+        }
+      `,
+    })
+    const trail = new THREE.Mesh(ribbon, glow)
+    trail.frustumCulled = false
+    const burst = new THREE.Mesh(contactRing, new THREE.MeshBasicMaterial({
+      color: 0xaaffed, transparent: true, opacity: 0, depthWrite: false, blending: THREE.AdditiveBlending,
+    }))
+    burst.quaternion.copy(camera.quaternion)
+    bolt.visible = trail.visible = burst.visible = false
+    group.add(bolt, trail, burst)
+    return { bolt, shapes, materials, palette, trail, positions, burst, start: -Infinity, tuning: DEFAULT_ARROW_TUNING, from: new THREE.Vector3(), to: new THREE.Vector3(), aimProgress: 1, maxProgress: 1.5, progress: 0, endedAt: Infinity, hit: false }
+  }
+
+  const shots: ReturnType<typeof createShot>[] = []
+  const sample = new THREE.Vector3(), tangent = new THREE.Vector3(), side = new THREE.Vector3()
+  const up = new THREE.Vector3(0, 1, 0)
+  const forward = new THREE.Vector3(), aimSide = new THREE.Vector3(), aimUp = new THREE.Vector3()
+  const fallbackAxis = new THREE.Vector3(1, 0, 0)
+  const white = new THREE.Color(0xffffff)
+  const streakVelocity = new THREE.Vector3(), streakOrigin = new THREE.Vector3()
+
+  function shedLaunchStreaks(from: THREE.Vector3, to: THREE.Vector3, tint: THREE.Color, now: number, tuning: ArrowTuning) {
+    const count = Math.round(tuning.launchStreakCount)
+    if (count <= 0) return
+    const axis = directionAt(0, tuning.arcHeight, from, to)
+    aimSide.crossVectors(axis, Math.abs(axis.y) > 0.95 ? fallbackAxis : up).normalize()
+    aimUp.crossVectors(aimSide, axis)
+    const maxSpread = Math.tan(THREE.MathUtils.degToRad(tuning.launchStreakSpread))
+    launchStreaks.begin(now)
+    for (let i = 0; i < count; i++) {
+      const angle = i * 2.399963 + now * 0.005
+      const spread = maxSpread * Math.sqrt((i + 0.5) / count)
+      const variety = 0.5 + 0.5 * Math.sin(i * 12.47 + now * 0.013)
+      streakOrigin.copy(from).addScaledVector(axis, 0.012)
+      streakVelocity.copy(axis).addScaledVector(aimSide, spread * Math.cos(angle))
+        .addScaledVector(aimUp, spread * Math.sin(angle)).normalize().multiplyScalar(0.9 + 1.2 * variety)
+      launchStreaks.add(streakOrigin, streakVelocity, now, tuning.launchStreakLife * (0.67 + 0.33 * variety),
+        0.055 + 0.11 * variety, 0.005 + 0.003 * variety, 0.67 + 0.28 * variety, tint)
+    }
+    launchStreaks.flush()
+  }
+
+  function varyAim(from: THREE.Vector3, to: THREE.Vector3, spread: number) {
+    if (spread <= 0) return
+    forward.subVectors(to, from).normalize()
+    if (forward.lengthSq() < 0.5) forward.set(0, 0, 1)
+    aimSide.crossVectors(forward, Math.abs(forward.y) > 0.95 ? fallbackAxis : up).normalize()
+    aimUp.crossVectors(aimSide, forward)
+    const angle = Math.random() * 2 * Math.PI
+    const radius = spread * Math.sqrt(Math.random())
+    to.addScaledVector(aimSide, radius * Math.cos(angle)).addScaledVector(aimUp, radius * Math.sin(angle))
+  }
+  const view = camera.getWorldDirection(new THREE.Vector3())
+
+  function directionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3) {
+    tangent.subVectors(to, from).addScaledVector(up, 4 * height * (1 - 2 * t))
+    return tangent.lengthSq() > 1e-12 ? tangent.normalize() : tangent.copy(up)
+  }
+
+  return {
+    group,
+    setPositions,
+    launch(now: number, tuning = DEFAULT_ARROW_TUNING) {
+      let shot = shots.find(candidate => candidate.start === -Infinity || now - candidate.endedAt >=
+        1_000 * Math.max(candidate.tuning.trailFade, candidate.hit ? candidate.tuning.hitLife : 0))
+      if (!shot) {
+        if (shots.length >= 48) return
+        shot = createShot()
+        shots.push(shot)
+      }
+      shot.start = now
+      shot.tuning = { ...tuning }
+      for (const [shape, object] of Object.entries(shot.shapes)) object.visible = shape === tuning.shape
+      if (tuning.projectileColor === DEFAULT_ARROW_TUNING.projectileColor) {
+        shot.materials.forEach((material, i) => material.color.copy(shot.palette[i].color))
+      } else {
+        shot.materials.forEach((material, i) => {
+          material.color.setStyle(tuning.projectileColor)
+          if (i === 0 || i === 2) material.color.lerp(white, 0.25)
+        })
+      }
+      const trailUniforms = shot.trail.material.uniforms
+      trailUniforms.noiseAmount.value = tuning.trailNoise / 100
+      trailUniforms.seed.value = (now * 0.0071) % 13
+      const tint: THREE.Color = trailUniforms.tint.value
+      if (tuning.trailColor === DEFAULT_ARROW_TUNING.trailColor) tint.setRGB(0.22, 0.9, 0.68)
+      else tint.setStyle(tuning.trailColor, THREE.LinearSRGBColorSpace)
+      shot.from.set(tuning.launchX, tuning.launchY, tuning.launchZ)
+      shot.to.set(tuning.targetX, tuning.targetY, tuning.targetZ)
+      varyAim(shot.from, shot.to, tuning.shotSpread)
+      shedLaunchStreaks(shot.from, shot.to, tint, now, tuning)
+      // The launch pose only calibrates the speed. It does not reserve a hit.
+      shot.aimProgress = Math.max(0.001, findContact(shot.from, shot.to, tuning.arcHeight, 0, 1) ?? 1)
+      shot.maxProgress = missLimit(shot.from, shot.to, tuning.arcHeight)
+      shot.progress = 0
+      shot.endedAt = Infinity
+      shot.hit = false
+    },
+    update(now: number) {
+      if (!group.visible) return false
+      let live = launchStreaks.update(now)
+      for (const shot of shots) {
+        const { bolt, burst, trail, start, positions, tuning, from, to, aimProgress, maxProgress } = shot
+        if (start === -Infinity || now < start) continue
+        const msPerProgress = tuning.flightTime * 1000 / aimProgress
+        if (shot.endedAt === Infinity) {
+          const nextProgress = Math.min(maxProgress, (now - start) / msPerProgress)
+          const contact = findContact(from, to, tuning.arcHeight, shot.progress, nextProgress, burst.position)
+          shot.progress = contact ?? nextProgress
+          if (contact !== undefined || nextProgress >= maxProgress) {
+            shot.endedAt = start + shot.progress * msPerProgress
+            shot.hit = contact !== undefined
+          }
+        }
+
+        const endAge = Math.max(0, now - shot.endedAt)
+        const hitMs = tuning.hitLife * 1000
+        const trailMs = tuning.trailFade * 1000
+        const flying = shot.endedAt === Infinity
+        bolt.visible = flying && tuning.shape !== 'trail'
+        burst.visible = shot.hit && endAge < hitMs && tuning.hitGlow > 0 && tuning.hitSize > 0
+        trail.visible = (flying || endAge < trailMs) &&
+          tuning.trailLength > 0 && tuning.trailWidth > 0 && tuning.trailGlow > 0
+        live ||= flying || burst.visible || trail.visible
+        const head = shot.progress
+        if (flying) {
+          positionAt(head, tuning.arcHeight, from, to, bolt.position)
+          bolt.quaternion.setFromUnitVectors(up, directionAt(head, tuning.arcHeight, from, to))
+        }
+        if (burst.visible) {
+          const fade = endAge / hitMs
+          burst.scale.setScalar(tuning.hitSize * (0.125 + 0.875 * fade))
+          burst.material.opacity = (1 - fade) ** 2 * tuning.hitGlow
+        }
+        if (!trail.visible) continue
+        const lead = trailHeadAt(head, BODY_LENGTH[tuning.shape] + tuning.trailGap, from, to, tuning.arcHeight)
+        const tail = Math.max(0, lead - tuning.trailLength / 100)
+        for (let i = 0; i < TRAIL_SAMPLES; i++) {
+          const t = i / (TRAIL_SAMPLES - 1)
+          const progress = THREE.MathUtils.lerp(tail, lead, t)
+          positionAt(progress, tuning.arcHeight, from, to, sample)
+          side.crossVectors(directionAt(progress, tuning.arcHeight, from, to), view).normalize().multiplyScalar(tuning.trailWidth * t)
+          positions.setXYZ(i * 2, sample.x - side.x, sample.y - side.y, sample.z - side.z)
+          positions.setXYZ(i * 2 + 1, sample.x + side.x, sample.y + side.y, sample.z + side.z)
+        }
+        positions.needsUpdate = true
+        // Keep the last ribbon in place when the body disappears. Ease its opacity
+        // independently, so the first frame after impact doesn't look like a cut.
+        const fade = flying ? 1 : 1 - THREE.MathUtils.smoothstep(endAge, 0, trailMs)
+        trail.material.uniforms.opacity.value = tuning.trailGlow * fade
+        trail.material.uniforms.flowTime.value = (now - start) / 1_000
+      }
+      return live
+    },
+    clear() {
+      launchStreaks.clear()
+      for (const shot of shots) {
+        shot.start = -Infinity
+        shot.bolt.visible = shot.trail.visible = shot.burst.visible = false
+      }
+    },
+    dispose() {
+      launchStreaks.dispose()
+      for (const { trail, burst, materials } of shots) {
+        trail.geometry.dispose()
+        trail.material.dispose()
+        burst.material.dispose()
+        materials.forEach(material => material.dispose())
+      }
+      for (const geometry of [shaft, tip, crossBlade, bullet, dart, dartTip, dartCollar, targetBody, targetRing, bullseye, contactRing, railGeometry, footGeometry, tubeGeometry]) geometry.dispose()
+      for (const material of [flightCore, flightAccent, crossMaterial, bulletMaterial, fixture, face, sides, marking, tubeMaterial]) material.dispose()
+    },
+  }
+}

@@ -1,3 +1,5 @@
+import { DEFAULT_ARROW_TUNING, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
+import ArrowTuningPanel from './components/lab/ArrowTuningPanel.btsx'
 import { DEFAULT_SLASH_TUNING, SLASH_BACKUP_FORMAT, parseSlashBackup, persistSlashTuning, readSlashTuning, type SlashTuning } from './slash-tuning'
 import { parseAsStringLiteral, useQueryState } from '@octanejs/nuqs'
 import { useEffect, useRef, useState } from 'octane'
@@ -10,7 +12,7 @@ import FireTuningPanel from './components/lab/FireTuningPanel.btsx'
 import SlashTuningPanel from './components/lab/SlashTuningPanel.btsx'
 
 module
-  const effectParser = parseAsStringLiteral(['fire', 'slash'] as const).withDefault('fire').withOptions({ history: 'push' });
+  const effectParser = parseAsStringLiteral(['fire', 'slash', 'arrow'] as const).withDefault('fire').withOptions({ history: 'push' });
 
 setup
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -19,6 +21,23 @@ setup
   const [paused, setPaused] = useState(false);
   const [effect, setEffect] = useQueryState('effect', effectParser);
   const slashTargets = effect === 'slash';
+  const [arrowTuning, setArrowTuning] = useState(readArrowTuning);
+  const [arrowAutoFire, setArrowAutoFire] = useState(false);
+  const [arrowRevision, setArrowRevision] = useState(0);
+  const saveArrowTuning = (next: ArrowTuning) => {
+    const saved = persistArrowTuning(next);
+    impact.current?.setArrowTuning(saved);
+    setArrowTuning(saved);
+  };
+  const toggleArrowAutoFire = () => {
+    const next = !arrowAutoFire;
+    impact.current?.setArrowAutoFire(next);
+    setArrowAutoFire(next);
+  };
+  const resetArrowTuning = () => {
+    saveArrowTuning(DEFAULT_ARROW_TUNING);
+    setArrowRevision((revision) => revision + 1);
+  };
   const [slashTuning, setSlashTuning] = useState<SlashTuning>(readSlashTuning);
   const [slashRevision, setSlashRevision] = useState(0);
   const saveSlashTuning = (next: SlashTuning) => {
@@ -60,6 +79,7 @@ setup
     const scene = createImpactScene(canvas.current);
     impact.current = scene;
     scene?.setSlashTuning(slashTuning);
+    scene?.setArrowTuning(arrowTuning);
     setStatus(scene ? 'ready' : 'unavailable');
     return () => {
       scene?.dispose();
@@ -72,9 +92,10 @@ setup
   const [explosionEnabled, setExplosionEnabled] = useState(false);
   const sidebar = useRef<HTMLElement | null>(null);
   useEffect(() => {
-    impact.current?.setSlashTargets(slashTargets);
+    impact.current?.setEffect(effect);
+    if (effect !== 'arrow') setArrowAutoFire(false);
     if (sidebar.current) sidebar.current.scrollTop = 0;
-  }, [slashTargets]);
+  }, [effect]);
   const [activeTab, setActiveTab] = useState<TuningTab>('impact');
   const selectTab = (tab: TuningTab) => {
     if (tab === activeTab) return;
@@ -106,10 +127,14 @@ setup
   };
 
 main.impact-workspace
-  EffectStage(canvas={canvas} status={status} paused={paused} slashTargets={slashTargets} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
+  EffectStage(canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
   aside.impact-sidebar(ref={sidebar} aria-label="Effect controls" tabindex="0")
-    TuningBackup(effect={slashTargets ? 'slash' : explosionEnabled ? 'explosion' : 'impact'} format={slashTargets ? SLASH_BACKUP_FORMAT : TUNING_BACKUP_FORMAT} tuning={slashTargets ? slashTuning : currentTuning} onApply={restoreBackup})
-    if slashTargets
-      SlashTuningPanel(slashTuning={slashTuning} slashRevision={slashRevision} saveSlashTuning={saveSlashTuning} resetSlashTuning={resetSlashTuning})
+    if effect === 'arrow'
+      ArrowTuningPanel(tuning={arrowTuning} revision={arrowRevision} onChange={saveArrowTuning} onReset={resetArrowTuning})
     else
-      FireTuningPanel(activeTab={activeTab} selectTab={selectTab} currentTuning={currentTuning} resetRevision={resetRevision} resetTuning={resetTuning} resetExplosion={resetExplosion} setField={setField})
+      div(class="contents")
+        TuningBackup(effect={slashTargets ? 'slash' : explosionEnabled ? 'explosion' : 'impact'} format={slashTargets ? SLASH_BACKUP_FORMAT : TUNING_BACKUP_FORMAT} tuning={slashTargets ? slashTuning : currentTuning} onApply={restoreBackup})
+        if slashTargets
+          SlashTuningPanel(slashTuning={slashTuning} slashRevision={slashRevision} saveSlashTuning={saveSlashTuning} resetSlashTuning={resetSlashTuning})
+        else
+          FireTuningPanel(activeTab={activeTab} selectTab={selectTab} currentTuning={currentTuning} resetRevision={resetRevision} resetTuning={resetTuning} resetExplosion={resetExplosion} setField={setField})
