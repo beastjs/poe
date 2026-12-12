@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import modelUrl from './lib/models/ignaroth.glb?url'
+import modelUrl from './lib/models/ms.glb?url'
 
 export function fitPracticeEnemy(model: THREE.Object3D, height: number) {
   const frame = new THREE.Group()
@@ -16,11 +16,19 @@ export function fitPracticeEnemy(model: THREE.Object3D, height: number) {
 export async function loadPracticeEnemy() {
   const loader = new GLTFLoader()
   loader.register(parser => {
-    // Chrome can drop this model's embedded textures on the ImageBitmap decode path.
+    // Chrome can drop embedded model textures on the ImageBitmap decode path.
     parser.textureLoader = new THREE.TextureLoader(parser.options.manager)
     return { name: 'PracticeEnemyTextureDecode' }
   })
-  const { scene } = await loader.loadAsync(modelUrl)
+  const { scene, animations } = await loader.loadAsync(modelUrl)
+  // Use only the walk clip’s arm pose to start with relaxed arms, not a T-pose.
+  const armTracks = animations.find(clip => clip.name === 'walking')?.tracks
+    .filter(track => /(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)_.*\.quaternion$/.test(track.name))
+  if (armTracks?.length) {
+    const mixer = new THREE.AnimationMixer(scene)
+    mixer.clipAction(new THREE.AnimationClip('Guard arms', -1, armTracks)).play()
+    mixer.setTime(0.12)
+  }
   return fitPracticeEnemy(scene, 1.7)
 }
 
@@ -38,8 +46,9 @@ export function disposePracticeEnemy(model: THREE.Object3D) {
     if (child instanceof THREE.SkinnedMesh) child.skeleton.dispose()
   })
   for (const material of materials) {
-    for (const value of Object.values(material)) {
-      if (value instanceof THREE.Texture) textures.add(value)
+    for (const [key, value] of Object.entries(material)) {
+      // The lab owns its generated environment render target.
+      if (key !== 'envMap' && value instanceof THREE.Texture) textures.add(value)
     }
     material.dispose()
   }

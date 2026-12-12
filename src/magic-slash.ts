@@ -1,8 +1,10 @@
+import { createBackstep } from './backstep'
 import { createBloodSplats } from './blood-splats'
 import { createHitSplinters, createSplinterPool, type SlashContact } from './hit-splinters'
 import { createMagicMist } from './magic-mist'
 import { disposePracticeEnemy, loadPracticeEnemy } from './practice-enemy'
 import * as THREE from 'three'
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 
 const HEIGHT = 0.67
@@ -11,6 +13,11 @@ const FULL_TURN = 2 * Math.PI
 const STROKE_HALF_HEIGHT = 0.92
 const SWEEP_FROM = -0.45
 const SWEEP_TO = 0.82
+const STEP_DISTANCE = 0.46
+const STEP_LEAN = THREE.MathUtils.degToRad(8)
+const STEP_OUT_MS = 150
+const STEP_HOLD_MS = 65
+const STEP_RECOVER_MS = 310
 
 export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRenderer, onTargetReady?: () => void) {
   const group = new THREE.Group()
@@ -101,6 +108,30 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   const fill = new THREE.HemisphereLight(0xf2f5ff, 0x9b8174, 2.0)
   const key = new THREE.DirectionalLight(0xffe9d5, 2.8)
   key.position.set(2.5, 4, 4)
+  const rim = new THREE.DirectionalLight(0xe1eaff, 1.6)
+  rim.position.set(-2, 2.5, -3)
+  let studioMap: THREE.WebGLRenderTarget | undefined
+
+  function lightEnemy(model: THREE.Object3D) {
+    if (!renderer) return
+    const room = new RoomEnvironment()
+    const pmrem = new THREE.PMREMGenerator(renderer)
+    try {
+      studioMap = pmrem.fromScene(room, 0.04, 0.1, 30, { size: 128 })
+    } finally {
+      pmrem.dispose()
+      room.dispose()
+    }
+    model.traverse(child => {
+      if (!(child instanceof THREE.Mesh)) return
+      for (const material of Array.isArray(child.material) ? child.material : [child.material]) {
+        if (!(material instanceof THREE.MeshStandardMaterial)) continue
+        material.envMap = studioMap?.texture ?? null
+        material.envMapIntensity = 1.25
+        material.needsUpdate = true
+      }
+    })
+  }
   const splinters = createHitSplinters()
   const bloodSplats = createBloodSplats()
   const blood = createHitSplinters('blood', bloodSplats)
@@ -135,7 +166,7 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
     }
     bladeStreaks.flush()
   }
-  group.add(target, base, fill, key, splinters.mesh, blood.mesh, bloodSplats.mesh, bladeStreaks.mesh)
+  group.add(target, base, fill, key, rim, splinters.mesh, blood.mesh, bloodSplats.mesh, bladeStreaks.mesh)
   const towardsCamera = new THREE.Vector3()
   camera.getWorldDirection(towardsCamera).negate()
   const center = origin.clone().addScaledVector(towardsCamera, 0.38)
@@ -153,7 +184,39 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   let heading: number | undefined
   let cursor = 0
   let enemy: THREE.Object3D | undefined
+  let backstep: ReturnType<typeof createBackstep>
   let defaultContact: SlashContact | undefined
+  let recoilStarted = -Infinity
+  let recoilFrom = 0
+  let recoilAmount = 0
+  // World -Z is behind the target. The camera is off-axis so the step reads in silhouette.
+  const recoilRotation = new THREE.Quaternion()
+  const recoilAxis = new THREE.Vector3(1, 0, 0)
+
+  function poseRecoil(amount: number) {
+    recoilAmount = amount
+    recoilRotation.setFromAxisAngle(recoilAxis, -STEP_LEAN * amount)
+    if (!enemy) return
+    enemy.position.set(0, 0.03 * amount, -STEP_DISTANCE * amount)
+    enemy.quaternion.copy(recoilRotation)
+    enemy.updateMatrixWorld(true)
+  }
+
+  function updateRecoil(now: number) {
+    if (!enemy || recoilStarted === -Infinity) return false
+    const age = Math.max(0, now - recoilStarted)
+    const recovery = (age - STEP_OUT_MS - STEP_HOLD_MS) / STEP_RECOVER_MS
+    if (recovery >= 1) {
+      recoilStarted = -Infinity
+      poseRecoil(0)
+      return false
+    }
+    const amount = age < STEP_OUT_MS
+      ? THREE.MathUtils.lerp(recoilFrom, 1, 1 - (1 - age / STEP_OUT_MS) ** 3)
+      : 1 - THREE.MathUtils.smoothstep(recovery, 0, 1)
+    poseRecoil(amount)
+    return true
+  }
   const normalMatrix = new THREE.Matrix3()
   function surfaceContact(hit: THREE.Intersection): SlashContact {
     const normal = hit.face?.normal.clone().applyNormalMatrix(normalMatrix.getNormalMatrix(hit.object.matrixWorld)) ?? towardsCamera.clone()
@@ -172,8 +235,10 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
         disposePracticeEnemy(model)
         return
       }
+      lightEnemy(model)
       enemy = model
       group.add(model)
+      backstep = createBackstep(model)
       target.visible = false
       base.visible = false
       const bounds = new THREE.Box3().setFromObject(model, true)
@@ -206,6 +271,9 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       if (enabled) loadTarget()
       if (!enabled) {
         heading = undefined
+        recoilStarted = -Infinity
+        poseRecoil(0)
+        backstep?.reset()
         splinters.clear()
         blood.clear()
         bloodSplats.clear()
@@ -240,8 +308,20 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       }
       return raycaster.ray.distanceSqToSegment(base.position, origin) <= pickRadiusSq ? {} : undefined
     },
-    fire(index: number, now: number, tuning: SlashTuning, contact = defaultContact) {
+    fire(index: number, now: number, tuning: SlashTuning, contact?: SlashContact) {
       if (!group.visible || index !== 0) return
+      if (!contact && defaultContact && enemy) {
+        contact = {
+          point: defaultContact.point.clone().applyQuaternion(recoilRotation).add(enemy.position),
+          normal: defaultContact.normal.clone().applyQuaternion(recoilRotation),
+        }
+      }
+      if (backstep) backstep.trigger(now)
+      else if (enemy) {
+        // Start from the displayed pose so repeat hits stay bounded and never snap.
+        recoilFrom = recoilAmount
+        recoilStarted = now
+      }
       // Reverse to the side the last stroke exited, with a random pivot on that side.
       heading = heading === undefined ? Math.random() * FULL_TURN :
         (heading + Math.PI + THREE.MathUtils.degToRad((Math.random() * 2 - 1) * tuning.turnSpread)) % FULL_TURN
@@ -251,6 +331,8 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       stroke.start = now
       stroke.sweep = 1000 * tuning.sweepTime
       stroke.trail = 1000 * tuning.trailLife
+      stroke.mesh.position.copy(center)
+      if (enemy) stroke.mesh.position.applyQuaternion(recoilRotation).add(enemy.position)
       stroke.mesh.quaternion.copy(camera.quaternion)
       stroke.mesh.rotateZ(heading)
       stroke.mesh.scale.set(length, STROKE_HALF_HEIGHT, 1)
@@ -276,15 +358,17 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       stroke.mistHead = undefined
       if (stroke.mistEnabled && renderer) {
         if (!stroke.mist) {
-          stroke.mist = createMagicMist(renderer, camera, center)
+          stroke.mist = createMagicMist(renderer, camera, stroke.mesh.position)
           group.add(stroke.mist.mesh)
         }
+        stroke.mist.mesh.position.copy(stroke.mesh.position)
         stroke.mist.begin(length, heading, stroke.mesh.material.uniforms.haloColor.value, tuning.mistSize, tuning.mistDecay)
       } else stroke.mist?.clear()
     },
     update(now: number) {
       if (!group.visible) return false
-      let playing = splinters.update(now)
+      let playing = backstep ? backstep.update(now) : updateRecoil(now)
+      if (splinters.update(now)) playing = true
       if (blood.update(now)) playing = true
       if (bloodSplats.update(now)) playing = true
       if (bladeStreaks.update(now)) playing = true
@@ -317,6 +401,7 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       blood.dispose()
       bloodSplats.dispose()
       bladeStreaks.dispose()
+      studioMap?.dispose()
       if (enemy) disposePracticeEnemy(enemy)
       for (const { mesh, mist } of strokes) {
         mesh.material.dispose()
