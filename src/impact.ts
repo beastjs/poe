@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { createSparks } from './sparks'
 
 export interface ImpactScene {
   burst(): void
@@ -55,21 +56,24 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   flash.position.y = 0.18
   flash.quaternion.copy(camera.quaternion)
   flash.visible = false
-  scene.add(flash)
+  const sparks = createSparks()
+  scene.add(flash, sparks.points)
 
   let startedAt = 0
   let frame: number | null = null
 
   function draw(now: number) {
     frame = null
-    const progress = Math.max(0, Math.min(1, (now - startedAt) / (FLASH_SECONDS * 1_000)))
+    const seconds = Math.max(0, (now - startedAt) / 1_000)
+    const progress = Math.min(1, seconds / FLASH_SECONDS)
     flash.visible = progress < 1
     if (flash.visible) {
       // Expand quickly while brightness falls off faster than a linear fade.
       flash.scale.setScalar(0.35 + 1.25 * (1 - (1 - progress) ** 3))
       flashMaterial.uniforms.intensity.value = (1 - progress) ** 2
-      frame = requestAnimationFrame(draw)
     }
+    const sparksAlive = sparks.update(seconds)
+    if (flash.visible || sparksAlive) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
 
@@ -77,7 +81,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const width = canvas.clientWidth
     const height = canvas.clientHeight
     if (width === 0 || height === 0) return
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+    const ratio = Math.min(window.devicePixelRatio, 2)
+    renderer.setPixelRatio(ratio)
+    sparks.setPixelRatio(ratio)
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
@@ -92,11 +98,13 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     burst() {
       if (frame !== null) cancelAnimationFrame(frame)
       startedAt = performance.now()
+      sparks.reset()
       draw(startedAt)
     },
     dispose() {
       if (frame !== null) cancelAnimationFrame(frame)
       observer.disconnect()
+      sparks.dispose()
       flashGeometry.dispose()
       flashMaterial.dispose()
       floorGeometry.dispose()
