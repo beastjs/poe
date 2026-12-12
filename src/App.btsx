@@ -1,34 +1,29 @@
-import { useState } from 'octane'
+import { useEffect, useRef, useState } from 'octane'
+import { createImpactScene, type ImpactScene } from './impact'
 
-module
-  interface Props { docsUrl: string }
-
-props { docsUrl }: Props
 setup
-  const [count, setCount] = useState(0);
-  const links = [
-    { label: 'Documentation', href: docsUrl },
-    { label: 'Octane', href: 'https://octanejs.dev' },
-    { label: 'GitHub', href: 'https://github.com/beastjs/beast' },
-  ];
+  const canvas = useRef<HTMLCanvasElement | null>(null);
+  const impact = useRef<ImpactScene | null>(null);
+  const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  useEffect(() => {
+    if (canvas.current === null) return;
+    const scene = createImpactScene(canvas.current);
+    impact.current = scene;
+    setStatus(scene ? 'ready' : 'unavailable');
+    return () => {
+      scene?.dispose();
+      impact.current = null;
+    };
+  }, []);
 
-main.page
-  img.mark(src="/beast.svg" alt="Beast" width="28" height="28")
+main(class="w-full max-w-4xl space-y-5")
+  header(class="space-y-2")
+    p(class="text-xs font-mono tracking-widest text-amber-400") POE / VFX STUDY 01
+    h1(class="text-4xl font-semibold tracking-tight") Impact Lab
+    p(class="text-sm text-slate-400") A fixed camera and one fireball impact flash.
 
-  h1.title
-    span Build fast apps fast.
-    span.quiet Even faster with machines.
+  canvas(ref={canvas} class="block aspect-video w-full rounded-xl border border-slate-800 bg-slate-950" aria-label="Fireball impact preview")
 
-  button.counter(type="button" onClick={() => setCount(count + 1)})
-    span Count
-    output(aria-live="polite") #{count}
-
-  footer.foot
-    p.hint
-      code src/App.btsx
-      span Edit and save to reload.
-    nav.links(aria-label="Resources")
-      each link in links key link.label
-        a(href={link.href} target="_blank" rel="noopener noreferrer")
-          | #{link.label}
-          span(aria-hidden="true") ↗
+  div(class="flex flex-wrap items-center gap-4")
+    button(type="button" disabled={status !== 'ready'} onClick={() => impact.current?.burst()} class="cursor-pointer rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50") Fire
+    p(class="text-sm text-slate-400" role="status") #{status === 'unavailable' ? 'WebGL 2 is unavailable in this browser.' : status === 'loading' ? 'Loading the scene…' : 'WebGL 2 · Flash only'}
