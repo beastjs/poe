@@ -13,14 +13,18 @@ export function fitPracticeEnemy(model: THREE.Object3D, height: number) {
   return frame
 }
 
-export async function loadPracticeEnemy() {
+export function loadPracticeModel(url: string) {
   const loader = new GLTFLoader()
   loader.register(parser => {
     // Chrome can drop embedded model textures on the ImageBitmap decode path.
     parser.textureLoader = new THREE.TextureLoader(parser.options.manager)
     return { name: 'PracticeEnemyTextureDecode' }
   })
-  const { scene, animations } = await loader.loadAsync(modelUrl)
+  return loader.loadAsync(url)
+}
+
+export async function loadPracticeEnemy() {
+  const { scene, animations } = await loadPracticeModel(modelUrl)
   // Use only the walk clip’s arm pose to start with relaxed arms, not a T-pose.
   const armTracks = animations.find(clip => clip.name === 'walking')?.tracks
     .filter(track => /(?:Left|Right)(?:Shoulder|Arm|ForeArm|Hand)_.*\.quaternion$/.test(track.name))

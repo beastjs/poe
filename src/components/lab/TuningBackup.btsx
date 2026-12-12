@@ -2,8 +2,10 @@ import { useRef, useState } from 'octane'
 import type { TuningTab } from '../../impact-tuning'
 
 module
+  type BackupEffect = TuningTab | 'slash' | 'arrow'
+
   interface BackupProps {
-    effect: TuningTab | 'slash'
+    effect: BackupEffect
     format: string
     tuning: object
     onApply: (raw: unknown) => void
@@ -11,10 +13,11 @@ module
 
   const MAX_BACKUP_LENGTH = 65536;
 
-  function backupFilename(effect: TuningTab | 'slash'): string {
+  function backupFilename(effect: BackupEffect): string {
     const moods = effect === 'explosion'
       ? ['grumpy', 'thunderous', 'dusty', 'rowdy', 'smoldering', 'rumbling', 'sneaky', 'crispy']
       : effect === 'slash' ? ['whistling', 'wicked', 'shimmering', 'sneaky', 'snappy', 'silky', 'zippy', 'spicy']
+      : effect === 'arrow' ? ['fizzy', 'zippy', 'wobbly', 'sneaky', 'glimmery', 'nimble', 'snappy', 'whistling']
       : ['fizzy', 'snappy', 'sparky', 'zippy', 'jumpy', 'scrappy', 'spiky', 'wobbly'];
     const mood = moods[Math.floor(Math.random() * moods.length)];
     return mood + '-' + effect + '.json';
@@ -23,7 +26,9 @@ module
 props { effect, format, tuning, onApply }: BackupProps
 
 setup
-  const slashTargets = effect === 'slash';
+  const panelName = effect === 'arrow' ? 'Ranged Arrow' : effect === 'slash' ? 'Magic Slash' : null;
+  const helpText = effect === 'arrow' ? 'Export the projectile, target, and trail settings.' :
+    effect === 'slash' ? 'Export the slash, color, and mist settings.' : 'Export both Fire tuning panels.';
   const backupInput = useRef<HTMLInputElement | null>(null);
   const [backupText, setBackupText] = useState('');
   const [backupNotice, setBackupNotice] = useState<{ text: string; error: boolean } | null>(null);
@@ -38,7 +43,7 @@ setup
     link.click();
     link.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setBackupNotice({ text: slashTargets ? 'Magic Slash backup downloaded.' : 'Backup downloaded with both Fire tuning panels.', error: false });
+    setBackupNotice({ text: panelName ? panelName + ' backup downloaded.' : 'Backup downloaded with both Fire tuning panels.', error: false });
   };
   const readBackupFile = async () => {
     const input = backupInput.current;
@@ -66,16 +71,16 @@ setup
       catch { throw new Error('That is not valid JSON. Check the file or pasted text.'); }
       onApply(raw);
       setBackupText('');
-      setBackupNotice({ text: 'Tuning restored. Changes apply to the next burst.', error: false });
+      setBackupNotice({ text: effect === 'arrow' ? 'Ranged Arrow tuning restored.' : 'Tuning restored. Changes apply to the next burst.', error: false });
     } catch (error) {
       setBackupNotice({ text: error instanceof Error ? error.message : 'Could not restore tuning.', error: true });
     }
   };
 
 details(class="rounded-xl _border border-neutral-800 bg-neutral-900/40 px-4 py-3")
-  summary(class="cursor-pointer text-sm font-semibold text-neutral-200") #{slashTargets ? 'Magic Slash backup' : 'Tuning backup'}
+  summary(class="cursor-pointer text-sm font-semibold text-neutral-200") #{panelName ? panelName + ' backup' : 'Tuning backup'}
   div(class="mt-3 grid gap-2")
-    p(class="text-xs text-neutral-400") #{slashTargets ? 'Export the slash, color, and mist settings. Choose a file or paste JSON to restore them.' : 'Export both Fire tuning panels. Choose a file or paste JSON to restore them.'}
+    p(class="text-xs text-neutral-400") #{helpText} Choose a file or paste JSON to restore them.
     div(class="flex flex-wrap gap-2")
       button(type="button" onClick={downloadBackup} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Download JSON
       button(type="button" onClick={() => backupInput.current?.click()} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Choose JSON file

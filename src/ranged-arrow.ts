@@ -1,3 +1,6 @@
+import { createRangedHitReaction } from './ranged-hit-reaction'
+import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
+import svModelUrl from './lib/models/sv.glb?url'
 import { createSplinterPool } from './hit-splinters'
 import * as THREE from 'three'
 import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './arrow-tuning'
@@ -30,7 +33,7 @@ function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Ve
   return out
 }
 
-export function createRangedArrow(camera: THREE.Camera) {
+export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => void) {
   const group = new THREE.Group()
   group.visible = false
   const launchStreaks = createSplinterPool('blade')
@@ -92,6 +95,7 @@ export function createRangedArrow(camera: THREE.Camera) {
   const barrelAxis = new THREE.Vector3()
 
   const board = new THREE.Group()
+  const fallback = new THREE.Group()
   const hull = new THREE.Mesh(targetBody, [face, sides])
   const rails = [-0.16, 0.16].map(x => {
     const rail = new THREE.Mesh(railGeometry, fixture)
@@ -100,12 +104,13 @@ export function createRangedArrow(camera: THREE.Camera) {
   })
   const foot = new THREE.Mesh(footGeometry, sides)
   foot.position.z = -0.035
-  board.add(hull, ...rails, foot)
+  fallback.add(hull, ...rails, foot)
+  board.add(fallback)
   for (const sign of [-1, 1]) {
     const ring = new THREE.Mesh(targetRing, marking)
     const dot = new THREE.Mesh(bullseye, flightAccent)
     ring.position.z = dot.position.z = sign * 0.16
-    board.add(ring, dot)
+    fallback.add(ring, dot)
   }
 
   const fill = new THREE.HemisphereLight(0xe8f8ff, 0x65818a, 1.8)
@@ -113,9 +118,58 @@ export function createRangedArrow(camera: THREE.Camera) {
   key.position.set(2, 3, 5)
   group.add(launcher, board, fill, key)
 
+  let sv: THREE.Group | undefined
+  let hitReaction: ReturnType<typeof createRangedHitReaction>
+  let svMixer: THREE.AnimationMixer | undefined
+  let svClip: THREE.AnimationClip | undefined
+  let animationStartedAt: number | undefined
+  let loadingSV = false
+  let disposed = false
+  const targetBounds = new THREE.Box3()
+
+  function updateTargetTransform() {
+    board.updateMatrixWorld(true)
+    targetBounds.setFromObject(sv ?? hull)
+  }
+
+  function loadSV() {
+    if (sv || loadingSV || disposed) return
+    loadingSV = true
+    void loadPracticeModel(svModelUrl).then(({ scene, animations }) => {
+      if (disposed) {
+        disposePracticeEnemy(scene)
+        return
+      }
+      svClip = animations.find(clip => clip.duration > 0)
+      if (svClip) {
+        svMixer = new THREE.AnimationMixer(scene)
+        svMixer.clipAction(svClip).play()
+        svMixer.setTime(0)
+      }
+      sv = fitPracticeEnemy(scene, 1.7)
+      sv.position.y = -DEFAULT_ARROW_TUNING.targetY
+      board.add(sv)
+      updateTargetTransform()
+      hitReaction = createRangedHitReaction(sv)
+      // The imported pose is static by default; leave room for brief torso and shoulder motion.
+      sv.traverse(node => {
+        if (!(node instanceof THREE.SkinnedMesh)) return
+        node.computeBoundingSphere()
+        if (node.boundingSphere) node.boundingSphere.radius *= 1.3
+        if (node.boundingBox) node.boundingBox.expandByScalar(node.boundingSphere ? node.boundingSphere.radius * 0.19 : 0)
+      })
+      fallback.visible = false
+      updateTargetTransform()
+      if (group.visible) onTargetReady?.()
+    }).catch(error => {
+      console.warn('Could not load SV; using the practice block.', error)
+    }).finally(() => { loadingSV = false })
+  }
+
   function setPositions(tuning: ArrowTuning) {
     launcher.position.set(tuning.launchX, tuning.launchY, tuning.launchZ)
     board.position.set(tuning.targetX, tuning.targetY, tuning.targetZ)
+    board.rotation.y = THREE.MathUtils.degToRad(tuning.targetRotation)
     barrelAxis.subVectors(board.position, launcher.position).y += 4 * tuning.arcHeight
     if (barrelAxis.lengthSq() < 1e-8) barrelAxis.copy(barrelForward)
     launcher.quaternion.setFromUnitVectors(barrelForward, barrelAxis.normalize())
@@ -125,13 +179,13 @@ export function createRangedArrow(camera: THREE.Camera) {
       rail.position.y = height * 0.5 - tuning.targetY
     }
     foot.position.y = 0.036 - tuning.targetY
-    board.updateMatrixWorld(true)
+    updateTargetTransform()
   }
   setPositions(DEFAULT_ARROW_TUNING)
 
   const cast = new THREE.Raycaster()
   const prev = new THREE.Vector3(), next = new THREE.Vector3(), segment = new THREE.Vector3()
-  const hitNormal = new THREE.Vector3()
+  const hitNormal = new THREE.Vector3(), boundsHit = new THREE.Vector3(), contactPoint = new THREE.Vector3()
   const cameraFront = camera.getWorldDirection(new THREE.Vector3()).negate().multiplyScalar(0.014)
 
   function findContact(from: THREE.Vector3, to: THREE.Vector3, height: number,
@@ -146,11 +200,19 @@ export function createRangedArrow(camera: THREE.Camera) {
       if (distance > 1e-7) {
         cast.set(prev, segment.multiplyScalar(1 / distance))
         cast.far = distance
-        const hit = cast.intersectObject(hull, false)[0]
+        if (!targetBounds.containsPoint(prev)) {
+          const broadHit = cast.ray.intersectBox(targetBounds, boundsHit)
+          if (!broadHit || broadHit.distanceToSquared(prev) > distance * distance + 1e-9) {
+            prev.copy(next)
+            continue
+          }
+        }
+        const hit = cast.intersectObject(sv ?? hull, Boolean(sv))[0]
         if (hit) {
           if (flash) {
+            contactPoint.copy(hit.point)
             flash.copy(hit.point).add(cameraFront)
-            if (hit.face) flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hull.matrixWorld), 0.035)
+            if (hit.face) flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld), 0.035)
           }
           return THREE.MathUtils.lerp(start, end, (i - 1 + hit.distance / distance) / subdivisions)
         }
@@ -334,6 +396,11 @@ export function createRangedArrow(camera: THREE.Camera) {
 
   return {
     group,
+    setEnabled(enabled: boolean) {
+      group.visible = enabled
+      if (enabled) loadSV()
+      else animationStartedAt = undefined
+    },
     setPositions,
     launch(now: number, tuning = DEFAULT_ARROW_TUNING) {
       let shot = shots.find(candidate => candidate.start === -Infinity || now - candidate.endedAt >=
@@ -373,6 +440,14 @@ export function createRangedArrow(camera: THREE.Camera) {
     },
     update(now: number) {
       if (!group.visible) return false
+      if (sv && svMixer && svClip) {
+        hitReaction?.clearOverlay()
+        animationStartedAt ??= now
+        svMixer.setTime((now - animationStartedAt) / 1_000 % svClip.duration)
+        sv.updateMatrixWorld(true)
+      }
+      let reactionAlive = hitReaction?.update(now) ?? false
+      let landed = false
       let live = launchStreaks.update(now)
       for (const shot of shots) {
         const { bolt, burst, trail, start, positions, tuning, from, to, aimProgress, maxProgress } = shot
@@ -385,6 +460,10 @@ export function createRangedArrow(camera: THREE.Camera) {
           if (contact !== undefined || nextProgress >= maxProgress) {
             shot.endedAt = start + shot.progress * msPerProgress
             shot.hit = contact !== undefined
+            if (contact !== undefined && hitReaction) {
+              hitReaction.trigger(shot.endedAt, contactPoint, directionAt(contact, tuning.arcHeight, from, to))
+              landed = true
+            }
           }
         }
 
@@ -425,9 +504,11 @@ export function createRangedArrow(camera: THREE.Camera) {
         trail.material.uniforms.opacity.value = tuning.trailGlow * fade
         trail.material.uniforms.flowTime.value = (now - start) / 1_000
       }
-      return live
+      if (landed) reactionAlive = hitReaction?.update(now) ?? false
+      return live || reactionAlive || Boolean(svMixer)
     },
     clear() {
+      hitReaction?.reset()
       launchStreaks.clear()
       for (const shot of shots) {
         shot.start = -Infinity
@@ -435,6 +516,12 @@ export function createRangedArrow(camera: THREE.Camera) {
       }
     },
     dispose() {
+      disposed = true
+      if (svMixer) {
+        svMixer.stopAllAction()
+        svMixer.uncacheRoot(svMixer.getRoot())
+      }
+      if (sv) disposePracticeEnemy(sv)
       launchStreaks.dispose()
       for (const { trail, burst, materials } of shots) {
         trail.geometry.dispose()

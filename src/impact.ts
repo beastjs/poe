@@ -98,7 +98,13 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const shockwave = createShockwave()
   const debris = createDebris()
   const sword = createMagicSlash(camera, renderer, () => renderer.render(scene, camera))
-  const arrow = createRangedArrow(camera)
+  const arrow = createRangedArrow(camera, () => {
+    if (pausedTime !== null) renderer.render(scene, camera)
+    else {
+      cancelFrame()
+      draw(performance.now())
+    }
+  })
   scene.add(sword.group, arrow.group)
   shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
@@ -245,9 +251,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       debris.clear()
       arrowAutoFire = false
       arrow.clear()
-      arrow.group.visible = next === 'arrow'
+      arrow.setEnabled(next === 'arrow')
       sword.setEnabled(next === 'slash')
-      renderer.render(scene, camera)
+      if (next === 'arrow' && pausedTime === null) draw(performance.now())
+      else renderer.render(scene, camera)
     },
     slashTarget,
     setSlashTuning(tuning) {

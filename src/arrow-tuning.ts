@@ -31,6 +31,7 @@ export const DEFAULT_ARROW_TUNING = {
   targetX: 1.48,
   targetY: 0.94,
   targetZ: -0.47,
+  targetRotation: 0,
   flightTime: 0.46,
   arcHeight: 0.32,
   trailLength: 29,
@@ -73,6 +74,7 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
     { key: 'targetX', label: 'Target X', min: -3, max: 3, step: 0.01, unit: 'u' },
     { key: 'targetY', label: 'Target Y', min: 0.33, max: 2.2, step: 0.01, unit: 'u' },
     { key: 'targetZ', label: 'Target Z', min: -10, max: 3, step: 0.01, unit: 'u' },
+    { key: 'targetRotation', label: 'Target rotation', min: -180, max: 180, step: 1, unit: '°' },
   ] },
   { label: 'Flight', fields: [
     { key: 'flightTime', label: 'Flight time', min: 0.08, max: 2, step: 0.01, unit: 's' },
@@ -99,17 +101,23 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
   ] },
 ]
 
+export const ARROW_BACKUP_FORMAT = 'poe-ranged-arrow'
+
 const ARROW_STORAGE_KEY = 'poe.ranged-arrow.tuning.v1'
 const TRAIL_FADE_REVISION = 2
 
-function normalizeArrowTuning(raw: unknown): ArrowTuning {
-  const tuning = { ...DEFAULT_ARROW_TUNING }
+function isHexColor(color: unknown): color is string {
+  return typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color)
+}
+
+function normalizeArrowTuning(raw: unknown, base = DEFAULT_ARROW_TUNING): ArrowTuning {
+  const tuning = { ...base }
   if (!raw || typeof raw !== 'object') return tuning
   const source = raw as Partial<Record<keyof ArrowTuning, unknown>>
   if (isProjectileShape(source.shape)) tuning.shape = source.shape
   for (const key of ['projectileColor', 'trailColor'] as const) {
     const color = source[key]
-    if (typeof color === 'string' && /^#[a-f0-9]{6}$/i.test(color)) tuning[key] = color.toLowerCase()
+    if (isHexColor(color)) tuning[key] = color.toLowerCase()
   }
   for (const { fields } of ARROW_CONTROL_GROUPS) {
     for (const { key, min, max } of fields) {
@@ -118,6 +126,26 @@ function normalizeArrowTuning(raw: unknown): ArrowTuning {
     }
   }
   return tuning
+}
+
+export function parseArrowBackup(raw: unknown, current: ArrowTuning): ArrowTuning {
+  if (!raw || typeof raw !== 'object') throw new Error('Choose a Ranged Arrow backup.')
+  const backup = raw as { format?: unknown; version?: unknown; tuning?: unknown }
+  if (backup.format !== ARROW_BACKUP_FORMAT || backup.version !== 1 ||
+      !backup.tuning || typeof backup.tuning !== 'object' || Array.isArray(backup.tuning)) {
+    throw new Error('Choose a supported Ranged Arrow backup.')
+  }
+  const data = backup.tuning as Partial<Record<keyof ArrowTuning, unknown>>
+  const keys = (Object.keys(DEFAULT_ARROW_TUNING) as (keyof ArrowTuning)[]).filter(key => Object.hasOwn(data, key))
+  if (!keys.length) throw new Error('This backup has no Ranged Arrow settings.')
+  for (const key of keys) {
+    const value = data[key]
+    const valid = key === 'shape' ? isProjectileShape(value) :
+      key === 'projectileColor' || key === 'trailColor' ? isHexColor(value) :
+      typeof value === 'number' && Number.isFinite(value)
+    if (!valid) throw new Error('This backup has an invalid Ranged Arrow setting.')
+  }
+  return normalizeArrowTuning(data, current)
 }
 
 export function readArrowTuning(): ArrowTuning {

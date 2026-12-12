@@ -1,4 +1,4 @@
-import { DEFAULT_ARROW_TUNING, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
+import { ARROW_BACKUP_FORMAT, DEFAULT_ARROW_TUNING, parseArrowBackup, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
 import ArrowTuningPanel from './components/lab/ArrowTuningPanel.btsx'
 import { DEFAULT_SLASH_TUNING, SLASH_BACKUP_FORMAT, parseSlashBackup, persistSlashTuning, readSlashTuning, type SlashTuning } from './slash-tuning'
 import { parseAsStringLiteral, useQueryState } from '@octanejs/nuqs'
@@ -117,7 +117,10 @@ setup
   }
 
   const restoreBackup = (raw: unknown) => {
-    if (slashTargets) {
+    if (effect === 'arrow') {
+      saveArrowTuning(parseArrowBackup(raw, arrowTuning));
+      setArrowRevision((revision) => revision + 1);
+    } else if (slashTargets) {
       saveSlashTuning(parseSlashBackup(raw, slashTuning));
       setSlashRevision((revision) => revision + 1);
     } else {
@@ -130,7 +133,9 @@ main.impact-workspace
   EffectStage(canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
   aside.impact-sidebar(ref={sidebar} aria-label="Effect controls" tabindex="0")
     if effect === 'arrow'
-      ArrowTuningPanel(tuning={arrowTuning} revision={arrowRevision} onChange={saveArrowTuning} onReset={resetArrowTuning})
+      div(class="contents")
+        TuningBackup(effect="arrow" format={ARROW_BACKUP_FORMAT} tuning={arrowTuning} onApply={restoreBackup})
+        ArrowTuningPanel(tuning={arrowTuning} revision={arrowRevision} onChange={saveArrowTuning} onReset={resetArrowTuning})
     else
       div(class="contents")
         TuningBackup(effect={slashTargets ? 'slash' : explosionEnabled ? 'explosion' : 'impact'} format={slashTargets ? SLASH_BACKUP_FORMAT : TUNING_BACKUP_FORMAT} tuning={slashTargets ? slashTuning : currentTuning} onApply={restoreBackup})
