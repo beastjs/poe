@@ -1,12 +1,28 @@
 import * as THREE from 'three'
-import { createSparks } from './sparks'
+import { createSparks, DEFAULT_SPARK_TUNING, type SparkTuning } from './sparks'
 
-export interface ImpactScene {
-  burst(): void
-  dispose(): void
+export interface ImpactTuning extends SparkTuning {
+  readonly flashSeconds: number
+  readonly flashIntensity: number
+  readonly flashStartSize: number
+  readonly flashExpansion: number
+  readonly flashFadePower: number
 }
 
-const FLASH_SECONDS = 0.24
+export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
+  ...DEFAULT_SPARK_TUNING,
+  flashSeconds: 0.24,
+  flashIntensity: 1,
+  flashStartSize: 0.35,
+  flashExpansion: 1.25,
+  flashFadePower: 2,
+}
+
+export interface ImpactScene {
+  burst(tuning?: ImpactTuning): void
+  setPaused(paused: boolean): void
+  dispose(): void
+}
 
 export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null {
   const gl = canvas.getContext('webgl2', { antialias: true, alpha: false })
@@ -60,19 +76,31 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   scene.add(flash, sparks.points)
 
   let startedAt = 0
+  let flashTuning = DEFAULT_IMPACT_TUNING
   let frame: number | null = null
+  let timeOffset = 0
+  let lastFrameTime = 0
+  let pausedTime: number | null = null
 
-  function draw(now: number) {
+  function cancelFrame() {
+    if (frame !== null) cancelAnimationFrame(frame)
     frame = null
+  }
+
+  function draw(wallTime: number) {
+    frame = null
+    if (pausedTime !== null) return
+    const now = wallTime - timeOffset
+    lastFrameTime = now
     const seconds = Math.max(0, (now - startedAt) / 1_000)
-    const progress = Math.min(1, seconds / FLASH_SECONDS)
-    flash.visible = progress < 1
+    const progress = Math.min(1, seconds / flashTuning.flashSeconds)
+    flash.visible = progress < 1 && flashTuning.flashIntensity > 0
     if (flash.visible) {
       // Expand quickly while brightness falls off faster than a linear fade.
-      flash.scale.setScalar(0.35 + 1.25 * (1 - (1 - progress) ** 3))
-      flashMaterial.uniforms.intensity.value = (1 - progress) ** 2
+      flash.scale.setScalar(flashTuning.flashStartSize + flashTuning.flashExpansion * (1 - (1 - progress) ** 3))
+      flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * (1 - progress) ** flashTuning.flashFadePower
     }
-    const sparksAlive = sparks.update(seconds)
+    const sparksAlive = sparks.update(now)
     if (flash.visible || sparksAlive) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
@@ -95,14 +123,32 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   resize()
 
   return {
-    burst() {
-      if (frame !== null) cancelAnimationFrame(frame)
-      startedAt = performance.now()
-      sparks.reset()
-      draw(startedAt)
+    burst(tuning = DEFAULT_IMPACT_TUNING) {
+      if (pausedTime !== null) return
+      cancelFrame()
+      const wallTime = performance.now()
+      startedAt = wallTime - timeOffset
+      flashTuning = tuning
+      sparks.update(startedAt)
+      sparks.spawn(startedAt, tuning)
+      draw(wallTime)
+    },
+    setPaused(paused) {
+      if (paused) {
+        if (pausedTime !== null) return
+        pausedTime = frame === null ? performance.now() - timeOffset : lastFrameTime
+        cancelFrame()
+      } else {
+        if (pausedTime === null) return
+        // Resume from the last displayed frame, not from the wall clock.
+        const wallTime = performance.now()
+        timeOffset = wallTime - pausedTime
+        pausedTime = null
+        if (flash.visible || sparks.points.visible) draw(wallTime)
+      }
     },
     dispose() {
-      if (frame !== null) cancelAnimationFrame(frame)
+      cancelFrame()
       observer.disconnect()
       sparks.dispose()
       flashGeometry.dispose()

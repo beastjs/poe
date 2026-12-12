@@ -1,10 +1,93 @@
 import { useEffect, useRef, useState } from 'octane'
-import { createImpactScene, type ImpactScene } from './impact'
+import { createImpactScene, DEFAULT_IMPACT_TUNING, type ImpactScene, type ImpactTuning } from './impact'
+import { MAX_PARTICLE_COUNT } from './sparks'
+import ScrubField from './components/ui/scrubfield.btsx'
+
+module
+  type Control = { key: keyof ImpactTuning; label: string; min: number; max: number; step: number; unit?: string };
+  const tuningGroups: Array<{ label: string; controls: Control[] }> = [
+    { label: 'Spawn', controls: [
+      { key: 'particleCount', label: 'Particles', min: 0, max: MAX_PARTICLE_COUNT, step: 1 },
+      { key: 'bigEmberPercent', label: 'Big embers', min: 0, max: 100, step: 1, unit: '%' },
+      { key: 'bigSizeCutoff', label: 'Big cutoff', min: 5, max: 95, step: 1, unit: '%' },
+      { key: 'minSize', label: 'Min size', min: 1, max: 24, step: 0.5 },
+      { key: 'sizeSpread', label: 'Size spread', min: 0, max: 24, step: 0.5 },
+      { key: 'originY', label: 'Height', min: 0.03, max: 3, step: 0.01 },
+    ] },
+    { label: 'Motion', controls: [
+      { key: 'gravity', label: 'Gravity', min: 2, max: 24, step: 0.5 },
+      { key: 'sizeGravityBias', label: 'Size → fall', min: 0, max: 0.8, step: 0.05 },
+      { key: 'horizontalSpeed', label: 'Outward', min: 0, max: 12, step: 0.1 },
+      { key: 'horizontalSpread', label: 'Out spread', min: 0, max: 12, step: 0.1 },
+      { key: 'upwardSpeed', label: 'Lift', min: 0, max: 12, step: 0.1 },
+      { key: 'upwardSpread', label: 'Lift spread', min: 0, max: 12, step: 0.1 },
+    ] },
+    { label: 'Cooling', controls: [
+      { key: 'baseLifetime', label: 'Base life', min: 0.05, max: 3, step: 0.05, unit: 's' },
+      { key: 'lifetimeJitter', label: 'Life spread', min: 0, max: 2, step: 0.01, unit: 's' },
+      { key: 'sizeLifetimeBonus', label: 'Size → glow', min: 0, max: 1.5, step: 0.05, unit: 's' },
+      { key: 'fadePower', label: 'Fade curve', min: 0.1, max: 5, step: 0.1 },
+      { key: 'endSize', label: 'End scale', min: 0, max: 1, step: 0.05, unit: '×' },
+    ] },
+    { label: 'Flash', controls: [
+      { key: 'flashSeconds', label: 'Duration', min: 0.02, max: 2, step: 0.01, unit: 's' },
+      { key: 'flashIntensity', label: 'Intensity', min: 0, max: 3, step: 0.05, unit: '×' },
+      { key: 'flashStartSize', label: 'Start scale', min: 0, max: 3, step: 0.05, unit: '×' },
+      { key: 'flashExpansion', label: 'Expansion', min: 0, max: 4, step: 0.05, unit: '×' },
+      { key: 'flashFadePower', label: 'Falloff', min: 0.1, max: 6, step: 0.1 },
+    ] },
+  ];
+
+  const TUNING_STORAGE_KEY = 'poe.impact-lab.tuning.v1';
+
+  function readTuning(): ImpactTuning {
+    const defaults = { ...DEFAULT_IMPACT_TUNING };
+    try {
+      const raw = window.localStorage.getItem(TUNING_STORAGE_KEY);
+      if (raw === null) return defaults;
+      const parsed: unknown = JSON.parse(raw);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return defaults;
+      const saved = parsed as Record<string, unknown>;
+      for (const group of tuningGroups) {
+        for (const { key, min, max, step } of group.controls) {
+          const value = saved[key];
+          if (typeof value !== 'number' || !Number.isFinite(value)) continue;
+          const bounded = Math.min(max, Math.max(min, value));
+          defaults[key] = step === 1 ? Math.round(bounded) : bounded;
+        }
+      }
+    } catch {
+      // A blocked store or malformed saved values should not prevent the lab from opening.
+    }
+    return defaults;
+  }
+
+  function persistTuning(tuning: ImpactTuning): void {
+    try {
+      window.localStorage.setItem(TUNING_STORAGE_KEY, JSON.stringify(tuning));
+    } catch {
+      // Tuning still works in memory when browser storage is unavailable.
+    }
+  }
 
 setup
   const canvas = useRef<HTMLCanvasElement | null>(null);
   const impact = useRef<ImpactScene | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
+  const [paused, setPaused] = useState(false);
+  const [resetRevision, setResetRevision] = useState(0);
+  const [tuning, setTuning] = useState<ImpactTuning>(readTuning);
+  const resetTuning = () => {
+    saveTuning(DEFAULT_IMPACT_TUNING);
+    setResetRevision((revision) => revision + 1);
+  };
+  const togglePause = () => {
+    impact.current?.setPaused(!paused);
+    setPaused(!paused);
+  };
+  const setField = (key: keyof ImpactTuning, value: number) => {
+    saveTuning({ ...latestTuning.current, [key]: value });
+  };
   useEffect(() => {
     if (canvas.current === null) return;
     const scene = createImpactScene(canvas.current);
@@ -16,6 +99,13 @@ setup
     };
   }, []);
 
+  const latestTuning = useRef(tuning);
+  function saveTuning(next: ImpactTuning) {
+    latestTuning.current = next;
+    persistTuning(next);
+    setTuning(next);
+  }
+
 main(class="w-full max-w-4xl space-y-5")
   header(class="space-y-2")
     p(class="text-xs font-mono tracking-widest text-amber-400") POE / VFX STUDY 01
@@ -25,5 +115,20 @@ main(class="w-full max-w-4xl space-y-5")
   canvas(ref={canvas} class="block aspect-video w-full rounded-xl border border-slate-800 bg-slate-950" aria-label="Fireball impact preview")
 
   div(class="flex flex-wrap items-center gap-4")
-    button(type="button" disabled={status !== 'ready'} onClick={() => impact.current?.burst()} class="cursor-pointer rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50") Fire
-    p(class="text-sm text-slate-400" role="status") #{status === 'unavailable' ? 'WebGL 2 is unavailable in this browser.' : status === 'loading' ? 'Loading the scene…' : 'WebGL 2 · Flash + sparks'}
+    button(type="button" disabled={status !== 'ready' || paused} onClick={() => impact.current?.burst(tuning)} class="cursor-pointer rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50") Fire
+    button(type="button" disabled={status !== 'ready'} onClick={togglePause} class="cursor-pointer rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50") #{paused ? 'Resume' : 'Pause'}
+    p(class="text-sm text-slate-400" role="status") #{status === 'unavailable' ? 'WebGL 2 is unavailable in this browser.' : status === 'loading' ? 'Loading the scene…' : paused ? 'Paused · inspect the current frame' : 'WebGL 2 · Flash + Sparks'}
+
+  section(aria-label="Impact tuning" class="grid gap-4 rounded-xl border border-slate-800 bg-slate-900/40 p-4")
+    div(class="flex items-start justify-between gap-4")
+      div
+        h2(class="font-semibold") Impact tuning
+      button(type="button" onClick={resetTuning} class="rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800") Reset
+
+    div(class="grid grid-cols-1 items-start gap-x-3 gap-y-4 min-[420px]:grid-cols-2 md:grid-cols-4")
+      each group in tuningGroups key group.label + ":" + resetRevision
+        fieldset(class="min-w-0 border-t border-slate-800 pt-2")
+          legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-slate-400") #{group.label}
+          div(class="grid min-w-0 gap-1.5")
+            each control in group.controls key control.key
+              ScrubField(label={control.label} value={tuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" fineMultiplier={control.step === 1 ? 1 : 0.1} accent="#fbbf24" chipColor="#1e293b" onChange={(value) => setField(control.key, value)})

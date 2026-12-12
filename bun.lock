@@ -6,6 +6,7 @@
       "name": "poe",
       "dependencies": {
         "@octanejs/base-ui": "0.2.3",
+        "@octanejs/motion": "0.3.7",
         "beast-tsrx": "0.33.0",
         "clsx": "^2.1.1",
         "octane": "0.33.0",
@@ -83,7 +84,7 @@
 
     "@octanejs/floating-ui": ["@octanejs/floating-ui@0.1.86", "", { "dependencies": { "@floating-ui/dom": "^1.8.0", "@floating-ui/utils": "^0.2.12", "tabbable": "^6.5.0" }, "peerDependencies": { "octane": "^0.33.0" } }, "sha512-1g5MwkXXLNU6Jzt7H6ESkCeL8hS2HDkaJxhIXRdaNBc3c7YHf6f1AD6mwPUper4b90XUlLyQbCxWycVLVvB65w=="],
 
-    "@octanejs/motion": ["@octanejs/motion@0.3.12", "", { "dependencies": { "motion": "^12.42.2", "motion-dom": "^12.0.0" }, "peerDependencies": { "octane": "^0.34.0" } }, "sha512-aA5o9+7A1oZkmtHAWvFazpDp94xmsc7RKtXhDPxONuFvl/mijKbRdBWz5h6IkLifOU9i2i34/JbbZhKHS0VJGw=="],
+    "@octanejs/motion": ["@octanejs/motion@0.3.7", "", { "dependencies": { "motion": "^12.42.2", "motion-dom": "^12.0.0" }, "peerDependencies": { "octane": "^0.29.0" } }, "sha512-uf9m/N5tXrHBofkqb1wxHZiu2pu3J0OjKA6zIsKzQJt9g9xgBdOKMFKCNerDI2S5U3nFqSJYfDLR7M2770rvlg=="],
 
     "@oxc-project/types": ["@oxc-project/types@0.150.0", "", {}, "sha512-rDS5/31E9HfPl/CIzGrn0DOlvBbXFseQ5URJ9sYMfstbKLD/c6Gm9vmRzRGDdAXyOIL4zmO37lc9RIwYqVruZw=="],
 
@@ -470,6 +471,8 @@
     "zimmerframe": ["zimmerframe@1.1.5", "", {}, "sha512-msJxIvYDYcoNL+PJsu+7qmpDWsYmAxTY+2TNYXXF0hzBzBk0BMecOqDOG/EckUoKCuKwObfbugIl8QpqHDXeFA=="],
 
     "@beastjs/devtools/@octanejs/base-ui": ["@octanejs/base-ui@0.1.83", "", { "dependencies": { "@floating-ui/utils": "^0.2.12", "@octanejs/base-ui-utils": "0.1.31", "@octanejs/floating-ui": "0.1.82" }, "peerDependencies": { "@date-fns/tz": "^1.2.0", "date-fns": "^4.0.0", "luxon": "^3.7.2", "octane": "^0.29.0" }, "optionalPeers": ["@date-fns/tz", "date-fns", "luxon"] }, "sha512-dffXdgRhSMn35ZkCZaVVjGeq7fV3Ht2qrDq8PxhyjgPpA3phnhMEPcFDGqZg3voFmoWVyYVXo/9ltLG1mJ/r6Q=="],
+
+    "@beastjs/devtools/@octanejs/motion": ["@octanejs/motion@0.3.12", "", { "dependencies": { "motion": "^12.42.2", "motion-dom": "^12.0.0" }, "peerDependencies": { "octane": "^0.34.0" } }, "sha512-aA5o9+7A1oZkmtHAWvFazpDp94xmsc7RKtXhDPxONuFvl/mijKbRdBWz5h6IkLifOU9i2i34/JbbZhKHS0VJGw=="],
 
     "@beastjs/page-builder/beast-tsrx": ["beast-tsrx@0.29.0", "", { "dependencies": { "@jridgewell/gen-mapping": "^0.3.13", "@jridgewell/remapping": "^2.3.5", "@jridgewell/trace-mapping": "^0.3.31", "entities": "^7.0.1" }, "peerDependencies": { "@octanejs/rsbuild-plugin": "^0.2.12", "@octanejs/rspack-plugin": "^0.3.4", "@rsbuild/core": "^2.0.0", "@rspack/core": "^2.0.0", "@tsrx/oxc": "0.24.0", "octane": "^0.29.0", "vite": "^8.0.16" }, "optionalPeers": ["@octanejs/rsbuild-plugin", "@octanejs/rspack-plugin", "@rsbuild/core", "@rspack/core", "@tsrx/oxc", "octane", "vite"], "bin": { "beast": "dist/cli.js" } }, "sha512-DK1J+B+mQXO0Nk4JqwMsh0W4g1bNDPgVQYuuR7uZv7MkA4T5kF2XNGvp/9xdaJC5cZa63z8JgfRaQsme4ak8yw=="],
 
