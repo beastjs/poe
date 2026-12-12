@@ -1,9 +1,11 @@
 import * as THREE from 'three'
 import { createSparks, DEFAULT_SPARK_TUNING, type SparkTuning } from './sparks'
 import { createSmoke, DEFAULT_SMOKE_TUNING, type SmokeTuning } from './smoke'
+import { createDebris } from './debris'
 import { createShockwave } from './shockwave'
+import { DEFAULT_EXPLOSION_TUNING, type ExplosionTuning } from './explosion-tuning'
 
-export interface ImpactTuning extends SparkTuning, SmokeTuning {
+export interface ImpactTuning extends SparkTuning, SmokeTuning, ExplosionTuning {
   readonly flashSeconds: number
   readonly flashIntensity: number
   readonly flashStartSize: number
@@ -14,6 +16,7 @@ export interface ImpactTuning extends SparkTuning, SmokeTuning {
 export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
   ...DEFAULT_SPARK_TUNING,
   ...DEFAULT_SMOKE_TUNING,
+  ...DEFAULT_EXPLOSION_TUNING,
   flashSeconds: 0.24,
   flashIntensity: 1,
   flashStartSize: 0.35,
@@ -35,25 +38,25 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
 
   const renderer = new THREE.WebGLRenderer({ canvas, context: gl })
   const scene = new THREE.Scene()
-  scene.background = new THREE.Color(0x0c1019)
+  scene.background = new THREE.Color(0x0e0e0e)
 
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60)
   camera.position.set(4, 3.4, 6)
   camera.lookAt(0, 0.45, 0)
 
   const floorGeometry = new THREE.PlaneGeometry(200, 200)
-  const floorMaterial = new THREE.MeshBasicMaterial({ color: 0x101623 })
+  const floorMaterial = new THREE.MeshBasicMaterial({ color: 0x0e0e0e })
   const floor = new THREE.Mesh(floorGeometry, floorMaterial)
   floor.rotation.x = -Math.PI / 2
   floor.position.y = -0.012
-  const grid = new THREE.GridHelper(16, 32, 0x34415a, 0x202b3e)
+  const grid = new THREE.GridHelper(16, 32, 0x3d3d3d, 0x292929)
   scene.add(floor, grid)
 
   const flashMaterial = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { intensity: { value: 0 }, heavy: { value: 0 } },
+    uniforms: { intensity: { value: 0 } },
     vertexShader: `
       varying vec2 vUv;
       void main() {
@@ -64,20 +67,11 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     fragmentShader: `
       varying vec2 vUv;
       uniform float intensity;
-      uniform float heavy;
       void main() {
         float r = length(vUv * 2.0 - 1.0);
         float falloff = 1.0 - smoothstep(0.0, 1.0, r);
         vec3 color = mix(vec3(1.0, 0.28, 0.03), vec3(1.0, 0.98, 0.82), falloff * falloff);
-        if (heavy > 0.5) {
-          vec2 p = vUv * 2.0 - 1.0;
-          float lobes = max(1.0 - smoothstep(0.18, 0.80, length((p + vec2(0.11, 0.07)) * vec2(1.15, 1.0))),
-                            0.82 * (1.0 - smoothstep(0.14, 0.62, length(p - vec2(0.19, 0.12)))));
-          vec3 hot = mix(vec3(1.0, 0.23, 0.015), vec3(1.0, 0.97, 0.75), smoothstep(0.31, 0.87, lobes));
-          gl_FragColor = vec4(hot, intensity * max(lobes, 0.24 * falloff));
-        } else {
-          gl_FragColor = vec4(color, intensity * falloff);
-        }
+        gl_FragColor = vec4(color, intensity * falloff);
       }
     `,
   })
@@ -89,16 +83,18 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const sparks = createSparks()
   const smoke = createSmoke(camera)
   const shockwave = createShockwave()
+  const debris = createDebris()
+  shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
   sparks.points.renderOrder = 2
   flash.renderOrder = 3
-  scene.add(shockwave.mesh, smoke.mesh, sparks.points, flash)
+  scene.add(debris.mesh, shockwave.mesh, smoke.mesh, sparks.points, flash, smoke.glareMesh)
 
   let smokeEnabled = true
   let explosionEnabled = false
   let startedAt = Number.NEGATIVE_INFINITY
   let flashTuning = DEFAULT_IMPACT_TUNING
-  let heavyFlash = false
+  let plainFlash = false
   let frame: number | null = null
   let timeOffset = 0
   let lastFrameTime = 0
@@ -115,29 +111,17 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const now = wallTime - timeOffset
     lastFrameTime = now
     const seconds = Math.max(0, (now - startedAt) / 1_000)
-    const duration = heavyFlash ? Math.min(2.35, flashTuning.flashSeconds * 6.2) : flashTuning.flashSeconds
-    const progress = Math.min(1, seconds / duration)
-    flash.visible = progress < 1 && flashTuning.flashIntensity > 0
+    const progress = Math.min(1, seconds / flashTuning.flashSeconds)
+    flash.visible = plainFlash && progress < 1 && flashTuning.flashIntensity > 0
     if (flash.visible) {
-      // Expand quickly while brightness falls off faster than a linear fade.
-      if (heavyFlash) {
-        const size = flashTuning.flashStartSize + flashTuning.flashExpansion * 0.55 * (1 - (1 - progress) ** 3)
-        flash.scale.set(size, size * 0.80, 1)
-        flash.position.y = 0.28 + 0.62 * progress
-        const pulse = 0.78 + 0.36 * Math.exp(-seconds * 8.0)
-        flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * pulse *
-          (1 - THREE.MathUtils.smoothstep(progress, 0.18, 1)) ** (flashTuning.flashFadePower * 0.5)
-      } else {
-        flash.position.y = 0.18
-        flash.scale.setScalar(flashTuning.flashStartSize + flashTuning.flashExpansion * (1 - (1 - progress) ** 3))
-        flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * (1 - progress) ** flashTuning.flashFadePower
-      }
-      flashMaterial.uniforms.heavy.value = heavyFlash ? 1 : 0
+      flash.scale.setScalar(flashTuning.flashStartSize + flashTuning.flashExpansion * (1 - (1 - progress) ** 3))
+      flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * (1 - progress) ** flashTuning.flashFadePower
     }
     const sparksAlive = sparks.update(now)
     const smokeAlive = smokeEnabled && smoke.update(now)
     const waveAlive = explosionEnabled && shockwave.update(now)
-    if (flash.visible || sparksAlive || smokeAlive || waveAlive) frame = requestAnimationFrame(draw)
+    const debrisAlive = explosionEnabled && debris.update(now)
+    if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
 
@@ -165,13 +149,15 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       const wallTime = performance.now()
       startedAt = wallTime - timeOffset
       flashTuning = tuning
-      heavyFlash = explosionEnabled
+      plainFlash = !explosionEnabled
       sparks.update(startedAt)
       sparks.spawn(startedAt, tuning)
-      if (smokeEnabled) smoke.burst(startedAt, tuning, explosionEnabled)
+      if (smokeEnabled) smoke.burst(startedAt, tuning, explosionEnabled ? tuning : undefined, tuning.flashIntensity)
       if (explosionEnabled) {
         shockwave.update(startedAt)
-        shockwave.spawn(startedAt)
+        shockwave.spawn(startedAt, tuning)
+        debris.update(startedAt)
+        debris.spawn(startedAt, tuning)
       }
       draw(wallTime)
     },
@@ -186,12 +172,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       explosionEnabled = enabled
       if (!enabled) {
         shockwave.clear()
+        debris.clear()
         smoke.clearHeavy()
-        if (heavyFlash) {
-          heavyFlash = false
-          startedAt = Number.NEGATIVE_INFINITY
-          flash.visible = false
-        }
         smoke.update(pausedTime ?? (performance.now() - timeOffset))
         renderer.render(scene, camera)
       }
@@ -207,7 +189,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
         const wallTime = performance.now()
         timeOffset = wallTime - pausedTime
         pausedTime = null
-        if (flash.visible || sparks.points.visible || smokeEnabled || shockwave.mesh.visible) draw(wallTime)
+        draw(wallTime)
       }
     },
     dispose() {
@@ -216,6 +198,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       sparks.dispose()
       smoke.dispose()
       shockwave.dispose()
+      debris.dispose()
       flashGeometry.dispose()
       flashMaterial.dispose()
       floorGeometry.dispose()

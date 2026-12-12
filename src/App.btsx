@@ -1,10 +1,13 @@
 import { useEffect, useRef, useState } from 'octane'
+import type { KeyboardEvent } from 'octane'
 import { createImpactScene, DEFAULT_IMPACT_TUNING, type ImpactScene, type ImpactTuning } from './impact'
 import { MAX_PARTICLE_COUNT } from './sparks'
 import { MAX_SMOKE_PUFFS } from './smoke'
+import { DEFAULT_EXPLOSION_TUNING } from './explosion-tuning'
 import ScrubField from './components/ui/scrubfield.btsx'
 
 module
+  type TuningTab = 'impact' | 'explosion';
   type Control = { key: keyof ImpactTuning; label: string; min: number; max: number; step: number; unit?: string };
   const tuningGroups: Array<{ label: string; controls: Control[] }> = [
     { label: 'Spawn', controls: [
@@ -51,13 +54,105 @@ module
     ] },
   ];
 
+  const explosionGroups: Array<{ label: string; controls: Control[] }> = [
+    { label: 'Cloud heat', controls: [
+      { key: 'explosionCoreLife', label: 'Core life', min: 0.05, max: 3, step: 0.01, unit: 's' },
+      { key: 'explosionCoreLight', label: 'Core light', min: 0, max: 8, step: 0.05, unit: '×' },
+      { key: 'explosionGlareTime', label: 'Glare time', min: 0, max: 3, step: 0.01, unit: 's' },
+      { key: 'explosionGlareStrength', label: 'Glare strength', min: 0, max: 4, step: 0.05, unit: '×' },
+      { key: 'explosionWarmFade', label: 'Warm fade', min: 0.1, max: 3, step: 0.05, unit: 's' },
+      { key: 'explosionCoreScale', label: 'Heat reach', min: 0.1, max: 3, step: 0.05, unit: '×' },
+      { key: 'explosionRedGlow', label: 'Red glow', min: 0, max: 1, step: 0.01, unit: '×' },
+      { key: 'explosionRedTint', label: 'Red tint', min: 0, max: 1, step: 0.01 },
+    ] },
+    { label: 'Ground wave', controls: [
+      { key: 'explosionWaveLife', label: 'Wave life', min: 0.1, max: 30, step: 0.05, unit: 's' },
+      { key: 'explosionWaveReach', label: 'Reach', min: 0.5, max: 12, step: 0.01 },
+      { key: 'explosionWaveSpeed', label: 'Speed', min: 0.1, max: 6, step: 0.05 },
+      { key: 'explosionDustOpacity', label: 'Dust opacity', min: 0, max: 2, step: 0.05, unit: '×' },
+      { key: 'explosionEdgeLife', label: 'Edge life', min: 0, max: 6, step: 0.05, unit: 's' },
+      { key: 'explosionEdgeAcceleration', label: 'Edge acceleration', min: 0, max: 1, step: 0.05, unit: 'u/s²' },
+      { key: 'explosionEdgeEndThickness', label: 'Edge end thickness', min: 0.1, max: 1, step: 0.05, unit: '×' },
+      { key: 'explosionEdgeOpacity', label: 'Edge opacity', min: 0, max: 1, step: 0.01, unit: '×' },
+    ] },
+    { label: 'Heavy smoke', controls: [
+      { key: 'explosionSmokeCount', label: 'Puff count', min: 0, max: 4, step: 0.05, unit: '×' },
+      { key: 'explosionSmokeDensity', label: 'Density', min: 0, max: 6, step: 0.05, unit: '×' },
+      { key: 'explosionSmokeOpacity', label: 'Opacity', min: 0, max: 1, step: 0.01, unit: '×' },
+      { key: 'explosionSmokeScale', label: 'Puff size', min: 0.25, max: 3, step: 0.05, unit: '×' },
+      { key: 'explosionSmokeHang', label: 'Hang time', min: 0.25, max: 4, step: 0.05, unit: '×' },
+      { key: 'explosionSmokeSpread', label: 'Ash spread', min: 0, max: 2, step: 0.05, unit: '×' },
+      { key: 'explosionAshTail', label: 'Ash tail', min: 0, max: 6, step: 0.05, unit: 's' },
+      { key: 'explosionSmokeRise', label: 'Rise', min: 0, max: 3, step: 0.05, unit: '×' },
+    ] },
+    { label: 'Debris', controls: [
+      { key: 'explosionDebrisDust', label: 'Dust opacity', min: 0, max: 1, step: 0.01, unit: '×' },
+      { key: 'explosionDebrisDustCount', label: 'Dust count', min: 0, max: 32, step: 1 },
+      { key: 'explosionDebrisDustLife', label: 'Dust life', min: 0.25, max: 30, step: 0.05, unit: 's' },
+      { key: 'explosionDebrisDustHeight', label: 'Dust height', min: 0.025, max: 1.5, step: 0.025, unit: 'u' },
+      { key: 'explosionDebrisDustSpread', label: 'Dust spread', min: 0.25, max: 2, step: 0.05, unit: '×' },
+      { key: 'explosionDirtCount', label: 'Dirt count', min: 0, max: 96, step: 1 },
+      { key: 'explosionDebrisLife', label: 'Debris life', min: 0.15, max: 4, step: 0.05, unit: 's' },
+      { key: 'explosionDirtSize', label: 'Dirt size', min: 0.25, max: 3, step: 0.05, unit: '×' },
+    ] },
+  ];
+  const allControls = [...tuningGroups, ...explosionGroups];
+
   const TUNING_STORAGE_KEY = 'poe.impact-lab.tuning.v1';
+  const TUNING_BACKUP_FORMAT = 'poe-impact-lab';
+  const MAX_BACKUP_LENGTH = 65536;
+
+  function backupFilename(effect: TuningTab): string {
+    const moods = effect === 'explosion'
+      ? ['grumpy', 'thunderous', 'dusty', 'rowdy', 'smoldering', 'rumbling', 'sneaky', 'crispy']
+      : ['fizzy', 'snappy', 'sparky', 'zippy', 'jumpy', 'scrappy', 'spiky', 'wobbly'];
+    const mood = moods[Math.floor(Math.random() * moods.length)];
+    return mood + '-' + effect + '.json';
+  }
+
+  function parseBackup(text: string, current: ImpactTuning): ImpactTuning {
+    if (!text.trim()) throw new Error('Choose a JSON file or paste a backup first.');
+    if (text.length > MAX_BACKUP_LENGTH) throw new Error('This file is too large to be a tuning backup.');
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text.replace(/^\uFEFF/, ''));
+    } catch {
+      throw new Error('That is not valid JSON. Check the file or pasted text.');
+    }
+    const isRecord = (value: unknown): value is Record<string, unknown> =>
+      typeof value === 'object' && value !== null && !Array.isArray(value);
+    if (!isRecord(parsed)) throw new Error('This JSON does not contain Impact Lab settings.');
+    let settings: unknown = parsed;
+    if (Object.hasOwn(parsed, 'format')) {
+      if (parsed.format !== TUNING_BACKUP_FORMAT || parsed.version !== 1) {
+        throw new Error('This is not a supported Impact Lab backup.');
+      }
+      settings = parsed.tuning;
+    }
+    if (!isRecord(settings)) throw new Error('This JSON does not contain Impact Lab settings.');
+    const patch: Partial<Record<keyof ImpactTuning, number>> = {};
+    for (const { controls } of allControls) {
+      for (const { key, label } of controls) {
+        if (!Object.hasOwn(settings, key)) continue;
+        const value = settings[key];
+        if (typeof value !== 'number' || !Number.isFinite(value)) {
+          throw new Error(label + ' must be a number. No settings were changed.');
+        }
+        patch[key] = value;
+      }
+    }
+    if (typeof settings.sizeSpread === 'number' && Number.isFinite(settings.sizeSpread) && patch.maxSize === undefined) {
+      patch.maxSize = (patch.minSize ?? current.minSize) + Math.min(24, Math.max(0, settings.sizeSpread));
+    }
+    if (Object.keys(patch).length === 0) throw new Error('No recognized tuning settings were found.');
+    return normalizeTuning({ ...current, ...patch });
+  }
 
   function normalizeTuning(raw: unknown): ImpactTuning {
     const next = { ...DEFAULT_IMPACT_TUNING };
     if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return next;
     const values = raw as Record<string, unknown>;
-    for (const group of tuningGroups) {
+    for (const group of allControls) {
       for (const { key, min, max, step } of group.controls) {
         const value = values[key];
         if (typeof value !== 'number' || !Number.isFinite(value)) continue;
@@ -98,8 +193,60 @@ setup
   const [resetRevision, setResetRevision] = useState(0);
   const [tuning, setTuning] = useState<ImpactTuning>(readTuning);
   const currentTuning = normalizeTuning(tuning);
+  const backupInput = useRef<HTMLInputElement | null>(null);
+  const [backupText, setBackupText] = useState('');
+  const [backupNotice, setBackupNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const downloadBackup = () => {
+    const tuning = normalizeTuning(latestTuning.current);
+    const json = JSON.stringify({ format: TUNING_BACKUP_FORMAT, version: 1, tuning }, null, 2) + '\n';
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = backupFilename(explosionEnabled ? 'explosion' : 'impact');
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBackupNotice({ text: 'Backup downloaded with both tuning panels.', error: false });
+  };
+  const readBackupFile = async () => {
+    const input = backupInput.current;
+    const file = input?.files?.[0];
+    if (!input || !file) return;
+    input.value = '';
+    if (file.size > MAX_BACKUP_LENGTH) {
+      setBackupNotice({ text: 'This file is too large to be a tuning backup.', error: true });
+      return;
+    }
+    try {
+      const text = await file.text();
+      setBackupText(text);
+      setBackupNotice({ text: 'File loaded. Choose Apply JSON to restore the settings.', error: false });
+    } catch {
+      setBackupNotice({ text: 'Could not read the file. You can paste the JSON instead.', error: true });
+    }
+  };
+  const applyBackup = () => {
+    try {
+      const next = parseBackup(backupText, normalizeTuning(latestTuning.current));
+      saveTuning(next);
+      setResetRevision((revision) => revision + 1);
+      setBackupText('');
+      setBackupNotice({ text: 'Tuning restored. Changes apply to the next burst.', error: false });
+    } catch (error) {
+      setBackupNotice({ text: error instanceof Error ? error.message : 'Could not restore tuning.', error: true });
+    }
+  };
   const resetTuning = () => {
-    saveTuning(DEFAULT_IMPACT_TUNING);
+    const next = { ...normalizeTuning(latestTuning.current) };
+    for (const group of tuningGroups) {
+      for (const { key } of group.controls) next[key] = DEFAULT_IMPACT_TUNING[key];
+    }
+    saveTuning(next);
+    setResetRevision((revision) => revision + 1);
+  };
+  const resetExplosion = () => {
+    saveTuning({ ...normalizeTuning(latestTuning.current), ...DEFAULT_EXPLOSION_TUNING });
     setResetRevision((revision) => revision + 1);
   };
   const togglePause = () => {
@@ -126,6 +273,23 @@ setup
   const latestTuning = useRef(currentTuning);
   const [smokeEnabled, setSmokeEnabled] = useState(true);
   const [explosionEnabled, setExplosionEnabled] = useState(false);
+  const sidebar = useRef<HTMLElement | null>(null);
+  const [activeTab, setActiveTab] = useState<TuningTab>('impact');
+  const selectTab = (tab: TuningTab) => {
+    if (tab === activeTab) return;
+    setActiveTab(tab);
+    if (sidebar.current) sidebar.current.scrollTop = 0;
+  };
+  const handleTabKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    let next: TuningTab;
+    if (event.key === 'Home') next = 'impact';
+    else if (event.key === 'End') next = 'explosion';
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = activeTab === 'impact' ? 'explosion' : 'impact';
+    else return;
+    event.preventDefault();
+    selectTab(next);
+    sidebar.current?.querySelector<HTMLButtonElement>('#tuning-tab-' + next)?.focus({ preventScroll: true });
+  };
   const toggleExplosion = () => {
     impact.current?.setExplosionEnabled(!explosionEnabled);
     setExplosionEnabled(!explosionEnabled);
@@ -140,30 +304,65 @@ setup
     setTuning(next);
   }
 
-main(class="w-full max-w-4xl space-y-5")
-  header(class="space-y-2")
-    p(class="text-xs font-mono tracking-widest text-amber-400") POE / VFX STUDY 01
-    h1(class="text-4xl font-semibold tracking-tight") Impact Lab
+main.impact-workspace
+  section.impact-stage(aria-label="Impact preview")
+    header(class="flex flex-wrap items-end justify-between gap-x-6 gap-y-1 border-b border-neutral-800/80 bg-[#0e0e0e]/60 px-4 py-4.25 sm:px-5")
+      h1(class="text-2xl font-semibold tracking-tight") Impact Lab
+      p(class="text-xs font-mono tracking-widest text-[#f0f0f0]") POE / VFX STUDY 01
 
-  canvas(ref={canvas} class="block aspect-video w-full rounded-xl border border-slate-800 bg-slate-950" aria-label="Fireball impact preview")
+    canvas.impact-canvas(ref={canvas} class="block bg-[#0e0e0e]" aria-label="Fireball impact preview")
 
-  div(class="flex flex-wrap items-center gap-4")
-    button(type="button" disabled={status !== 'ready' || paused} onClick={() => impact.current?.burst(currentTuning)} class="cursor-pointer rounded-lg bg-amber-400 px-5 py-2.5 text-sm font-semibold text-slate-950 hover:bg-amber-300 disabled:cursor-not-allowed disabled:opacity-50 select:none") Fire
-    button(type="button" disabled={status !== 'ready'} onClick={togglePause} class="cursor-pointer rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50") #{paused ? 'Resume' : 'Pause'}
-    button(type="button" disabled={status !== 'ready'} aria-pressed={smokeEnabled} onClick={toggleSmoke} class="cursor-pointer rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 aria-pressed:border-slate-500 aria-pressed:bg-slate-800") #{smokeEnabled ? 'Smoke: on' : 'Smoke: off'}
-    button(type="button" disabled={status !== 'ready'} aria-pressed={explosionEnabled} onClick={toggleExplosion} class="cursor-pointer rounded-lg border border-slate-700 px-4 py-2.5 text-sm font-semibold text-slate-200 hover:bg-slate-800 aria-pressed:border-amber-500 aria-pressed:bg-amber-500/15") #{explosionEnabled ? 'Explosion: on' : 'Explosion: off'}
-    p(class="text-sm text-slate-400" role="status") #{status === 'unavailable' ? 'WebGL 2 is unavailable in this browser.' : status === 'loading' ? 'Loading the scene…' : paused ? 'Paused · inspect the current frame' : 'WebGL 2 · Flash + Sparks'}
+    div(class="flex flex-wrap items-center gap-2 border-t border-neutral-800/80 bg-[#0e0e0e]/60 px-4 py-3 sm:px-5")
+      button(type="button" disabled={status !== 'ready' || paused} onClick={() => impact.current?.burst(currentTuning)} class="cursor-pointer rounded-lg bg-[#f0f0f0] px-5 py-2.5 text-sm font-semibold text-neutral-950 hover:bg-white disabled:cursor-not-allowed disabled:opacity-50 select-none") Fire
+      button(type="button" disabled={status !== 'ready'} onClick={togglePause} class="cursor-pointer rounded-lg border border-neutral-700 px-4 py-2.5 text-sm font-semibold text-neutral-200 hover:bg-neutral-800 disabled:cursor-not-allowed disabled:opacity-50") #{paused ? 'Resume' : 'Pause'}
+      button(type="button" disabled={status !== 'ready'} aria-pressed={smokeEnabled} onClick={toggleSmoke} class="cursor-pointer rounded-lg border border-neutral-700 px-4 py-2.5 text-sm font-semibold text-neutral-200 hover:bg-neutral-800 aria-pressed:border-neutral-500 aria-pressed:bg-neutral-800") #{smokeEnabled ? 'Smoke: on' : 'Smoke: off'}
+      button(type="button" disabled={status !== 'ready'} aria-pressed={explosionEnabled} onClick={toggleExplosion} class="cursor-pointer rounded-lg border border-neutral-700 px-4 py-2.5 text-sm font-semibold text-neutral-200 hover:bg-neutral-800 aria-pressed:border-[#f0f0f0] aria-pressed:bg-[#f0f0f0]/15") #{explosionEnabled ? 'Explosion: on' : 'Explosion: off'}
+      p(class="basis-full text-xs text-neutral-400 xl:ml-2 xl:basis-auto" role="status") #{status === 'unavailable' ? 'WebGL 2 is unavailable in this browser.' : status === 'loading' ? 'Loading the scene…' : paused ? 'Paused · inspect the current frame' : 'WebGL 2 · Flash + Sparks'}
 
-  section(aria-label="Impact tuning" class="grid gap-4 rounded-xl border border-slate-800 bg-slate-900/40 p-4")
-    div(class="flex items-start justify-between gap-4")
-      div
-        h2(class="font-semibold") Impact tuning
-      button(type="button" onClick={resetTuning} class="rounded-md border border-slate-700 px-3 py-1.5 text-sm text-slate-300 hover:bg-slate-800") Reset
+  aside.impact-sidebar(ref={sidebar} aria-label="Effect controls" tabindex="0")
+    header(class="sticky top-0 z-10 grid gap-2 border-b border-neutral-800 bg-[#0e0e0e] px-3 pb-2 pt-3")
+      div.impact-tablist(role="tablist" aria-label="Tuning panels" onKeyDown={handleTabKeys})
+        button.impact-tab(type="button" id="tuning-tab-impact" role="tab" aria-selected={activeTab === 'impact'} aria-controls="impact-tuning" tabindex={activeTab === 'impact' ? 0 : -1} onClick={() => selectTab('impact')}) Impact
+        button.impact-tab(type="button" id="tuning-tab-explosion" role="tab" aria-selected={activeTab === 'explosion'} aria-controls="explosion-tuning" tabindex={activeTab === 'explosion' ? 0 : -1} onClick={() => selectTab('explosion')}) Explosion
 
-    div(class="grid grid-cols-1 items-start gap-x-3 gap-y-4 min-[420px]:grid-cols-2 md:grid-cols-3 min-[880px]:grid-cols-5")
-      each group in tuningGroups key group.label + ":max-size:" + resetRevision
-        fieldset(class="min-w-0 border-t border-slate-800 pt-2")
-          legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-slate-400") #{group.label}
-          div(class="grid min-w-0 gap-1.5")
-            each control in group.controls key control.key
-              ScrubField(label={control.label} value={currentTuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.key === 'maxSize' ? currentTuning.minSize : control.min} max={control.key === 'minSize' ? Math.min(control.max, currentTuning.maxSize) : control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" fineMultiplier={control.step === 1 ? 1 : 0.1} accent="#fbbf24" chipColor="#1e293b" onChange={(value) => setField(control.key, value)})
+    div(class="grid min-w-0 gap-3 p-3")
+      details(class="rounded-xl border border-neutral-800 bg-neutral-900/40 px-4 py-3")
+        summary(class="cursor-pointer text-sm font-semibold text-neutral-200") Tuning backup
+        div(class="mt-3 grid gap-2")
+          p(class="text-xs text-neutral-400") Export both tuning panels to a file. Choose a file or paste JSON, then apply it to update your current settings.
+          div(class="flex flex-wrap gap-2")
+            button(type="button" onClick={downloadBackup} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Download JSON
+            button(type="button" onClick={() => backupInput.current?.click()} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Choose JSON file
+            input(type="file" accept=".json,application/json" hidden ref={backupInput} onChange={readBackupFile})
+          label(for="tuning-backup-json" class="text-xs text-neutral-300") Backup JSON
+          textarea(id="tuning-backup-json" rows={4} spellcheck={false} placeholder="Paste backup JSON here" value={backupText} onInput={(event) => setBackupText(event.currentTarget.value)} class="w-full resize-y rounded-md border border-neutral-700 bg-[#0e0e0e] px-2 py-1.5 font-mono text-xs text-neutral-200")
+          button(type="button" onClick={applyBackup} class="justify-self-start rounded-md border border-[#f0f0f0]/40 px-3 py-1.5 text-sm text-[#f0f0f0] hover:bg-[#f0f0f0]/10") Apply JSON
+          p(role="status" class={backupNotice?.error ? 'text-xs text-red-300' : 'text-xs text-neutral-300'}) #{backupNotice?.text ?? ''}
+      section(id="impact-tuning" role="tabpanel" aria-labelledby="tuning-tab-impact" hidden={activeTab !== 'impact'} class="grid scroll-mt-20 gap-4 rounded-xl border border-neutral-800 bg-neutral-900/40 p-4")
+        div(class="flex items-start justify-between gap-4")
+          div
+            h2(class="font-semibold") Impact tuning
+          button(type="button" onClick={resetTuning} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800") Reset
+
+        div(class="impact-tuning-grid")
+          each group in tuningGroups key group.label + ":max-size:" + resetRevision
+            fieldset(class="min-w-0 border-t border-neutral-800 pt-2")
+              legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-neutral-400") #{group.label}
+              div(class="grid min-w-0 gap-1.5")
+                each control in group.controls key control.key
+                  ScrubField(label={control.label} value={currentTuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.key === 'maxSize' ? currentTuning.minSize : control.min} max={control.key === 'minSize' ? Math.min(control.max, currentTuning.maxSize) : control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" fineMultiplier={control.step === 1 ? 1 : 0.1} accent="#f0f0f0" chipColor="#262626" onChange={(value) => setField(control.key, value)})
+
+
+      section(id="explosion-tuning" role="tabpanel" aria-labelledby="tuning-tab-explosion" hidden={activeTab !== 'explosion'} class="grid scroll-mt-20 gap-4 rounded-xl border border-[#f0f0f0]/25 bg-neutral-900/40 p-4")
+        div(class="flex items-start justify-between gap-4")
+          div
+            h2(class="font-semibold") Explosion tuning
+            // p(class="text-sm text-neutral-400") #{explosionEnabled ? 'The glowing cloud cools into ash. Changes apply to the next explosion.' : 'Turn on Explosion in the preview to use these settings.'}
+          button(type="button" onClick={resetExplosion} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800") Reset explosion
+        div(class="impact-tuning-grid")
+          each group in explosionGroups key group.label + ":" + resetRevision
+            fieldset(class="min-w-0 border-t border-neutral-800 pt-2")
+              legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-neutral-400") #{group.label}
+              div(class="grid min-w-0 gap-1.5")
+                each control in group.controls key control.key
+                  ScrubField(label={control.label} value={currentTuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setField(control.key, value)})
