@@ -1,0 +1,28 @@
+{
+  "format": "poe-magic-slash",
+  "version": 1,
+  "tuning": {
+    "minLength": 0.9,
+    "maxLength": 1.25,
+    "minThickness": 0.25,
+    "maxThickness": 0.5,
+    "turnSpread": 55,
+    "curveRadius": 3.6,
+    "sweepTime": 0.05,
+    "trailLife": 0.6,
+    "glow": 0.35,
+    "magicMist": true,
+    "metalChips": false,
+    "streakCount": 4,
+    "streakLife": 0.35,
+    "streakLength": 0.55,
+    "streakWidth": 0.55,
+    "streakSpeed": 0.3,
+    "streakSpread": 3,
+    "streakGlow": 2.55,
+    "mistSize": 0.25,
+    "mistDecay": 0.25,
+    "bladeColor": "#fffafa",
+    "haloColor": "#bdfbff"
+  }
+}
