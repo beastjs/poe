@@ -1,7 +1,9 @@
 import * as THREE from 'three'
 import { createSparks, DEFAULT_SPARK_TUNING, type SparkTuning } from './sparks'
+import { createSmoke, DEFAULT_SMOKE_TUNING, type SmokeTuning } from './smoke'
+import { createShockwave } from './shockwave'
 
-export interface ImpactTuning extends SparkTuning {
+export interface ImpactTuning extends SparkTuning, SmokeTuning {
   readonly flashSeconds: number
   readonly flashIntensity: number
   readonly flashStartSize: number
@@ -11,6 +13,7 @@ export interface ImpactTuning extends SparkTuning {
 
 export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
   ...DEFAULT_SPARK_TUNING,
+  ...DEFAULT_SMOKE_TUNING,
   flashSeconds: 0.24,
   flashIntensity: 1,
   flashStartSize: 0.35,
@@ -21,6 +24,8 @@ export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
 export interface ImpactScene {
   burst(tuning?: ImpactTuning): void
   setPaused(paused: boolean): void
+  setSmokeEnabled(enabled: boolean): void
+  setExplosionEnabled(enabled: boolean): void
   dispose(): void
 }
 
@@ -48,7 +53,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     transparent: true,
     depthWrite: false,
     blending: THREE.AdditiveBlending,
-    uniforms: { intensity: { value: 0 } },
+    uniforms: { intensity: { value: 0 }, heavy: { value: 0 } },
     vertexShader: `
       varying vec2 vUv;
       void main() {
@@ -59,11 +64,20 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     fragmentShader: `
       varying vec2 vUv;
       uniform float intensity;
+      uniform float heavy;
       void main() {
         float r = length(vUv * 2.0 - 1.0);
         float falloff = 1.0 - smoothstep(0.0, 1.0, r);
         vec3 color = mix(vec3(1.0, 0.28, 0.03), vec3(1.0, 0.98, 0.82), falloff * falloff);
-        gl_FragColor = vec4(color, intensity * falloff);
+        if (heavy > 0.5) {
+          vec2 p = vUv * 2.0 - 1.0;
+          float lobes = max(1.0 - smoothstep(0.18, 0.80, length((p + vec2(0.11, 0.07)) * vec2(1.15, 1.0))),
+                            0.82 * (1.0 - smoothstep(0.14, 0.62, length(p - vec2(0.19, 0.12)))));
+          vec3 hot = mix(vec3(1.0, 0.23, 0.015), vec3(1.0, 0.97, 0.75), smoothstep(0.31, 0.87, lobes));
+          gl_FragColor = vec4(hot, intensity * max(lobes, 0.24 * falloff));
+        } else {
+          gl_FragColor = vec4(color, intensity * falloff);
+        }
       }
     `,
   })
@@ -73,10 +87,18 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   flash.quaternion.copy(camera.quaternion)
   flash.visible = false
   const sparks = createSparks()
-  scene.add(flash, sparks.points)
+  const smoke = createSmoke(camera)
+  const shockwave = createShockwave()
+  smoke.mesh.renderOrder = 1
+  sparks.points.renderOrder = 2
+  flash.renderOrder = 3
+  scene.add(shockwave.mesh, smoke.mesh, sparks.points, flash)
 
-  let startedAt = 0
+  let smokeEnabled = true
+  let explosionEnabled = false
+  let startedAt = Number.NEGATIVE_INFINITY
   let flashTuning = DEFAULT_IMPACT_TUNING
+  let heavyFlash = false
   let frame: number | null = null
   let timeOffset = 0
   let lastFrameTime = 0
@@ -93,15 +115,29 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const now = wallTime - timeOffset
     lastFrameTime = now
     const seconds = Math.max(0, (now - startedAt) / 1_000)
-    const progress = Math.min(1, seconds / flashTuning.flashSeconds)
+    const duration = heavyFlash ? Math.min(2.35, flashTuning.flashSeconds * 6.2) : flashTuning.flashSeconds
+    const progress = Math.min(1, seconds / duration)
     flash.visible = progress < 1 && flashTuning.flashIntensity > 0
     if (flash.visible) {
       // Expand quickly while brightness falls off faster than a linear fade.
-      flash.scale.setScalar(flashTuning.flashStartSize + flashTuning.flashExpansion * (1 - (1 - progress) ** 3))
-      flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * (1 - progress) ** flashTuning.flashFadePower
+      if (heavyFlash) {
+        const size = flashTuning.flashStartSize + flashTuning.flashExpansion * 0.55 * (1 - (1 - progress) ** 3)
+        flash.scale.set(size, size * 0.80, 1)
+        flash.position.y = 0.28 + 0.62 * progress
+        const pulse = 0.78 + 0.36 * Math.exp(-seconds * 8.0)
+        flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * pulse *
+          (1 - THREE.MathUtils.smoothstep(progress, 0.18, 1)) ** (flashTuning.flashFadePower * 0.5)
+      } else {
+        flash.position.y = 0.18
+        flash.scale.setScalar(flashTuning.flashStartSize + flashTuning.flashExpansion * (1 - (1 - progress) ** 3))
+        flashMaterial.uniforms.intensity.value = flashTuning.flashIntensity * (1 - progress) ** flashTuning.flashFadePower
+      }
+      flashMaterial.uniforms.heavy.value = heavyFlash ? 1 : 0
     }
     const sparksAlive = sparks.update(now)
-    if (flash.visible || sparksAlive) frame = requestAnimationFrame(draw)
+    const smokeAlive = smokeEnabled && smoke.update(now)
+    const waveAlive = explosionEnabled && shockwave.update(now)
+    if (flash.visible || sparksAlive || smokeAlive || waveAlive) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
 
@@ -129,9 +165,36 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       const wallTime = performance.now()
       startedAt = wallTime - timeOffset
       flashTuning = tuning
+      heavyFlash = explosionEnabled
       sparks.update(startedAt)
       sparks.spawn(startedAt, tuning)
+      if (smokeEnabled) smoke.burst(startedAt, tuning, explosionEnabled)
+      if (explosionEnabled) {
+        shockwave.update(startedAt)
+        shockwave.spawn(startedAt)
+      }
       draw(wallTime)
+    },
+    setSmokeEnabled(enabled) {
+      smokeEnabled = enabled
+      if (!enabled) {
+        smoke.clear()
+        renderer.render(scene, camera)
+      }
+    },
+    setExplosionEnabled(enabled) {
+      explosionEnabled = enabled
+      if (!enabled) {
+        shockwave.clear()
+        smoke.clearHeavy()
+        if (heavyFlash) {
+          heavyFlash = false
+          startedAt = Number.NEGATIVE_INFINITY
+          flash.visible = false
+        }
+        smoke.update(pausedTime ?? (performance.now() - timeOffset))
+        renderer.render(scene, camera)
+      }
     },
     setPaused(paused) {
       if (paused) {
@@ -144,13 +207,15 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
         const wallTime = performance.now()
         timeOffset = wallTime - pausedTime
         pausedTime = null
-        if (flash.visible || sparks.points.visible) draw(wallTime)
+        if (flash.visible || sparks.points.visible || smokeEnabled || shockwave.mesh.visible) draw(wallTime)
       }
     },
     dispose() {
       cancelFrame()
       observer.disconnect()
       sparks.dispose()
+      smoke.dispose()
+      shockwave.dispose()
       flashGeometry.dispose()
       flashMaterial.dispose()
       floorGeometry.dispose()

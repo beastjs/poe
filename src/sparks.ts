@@ -9,7 +9,7 @@ export interface SparkTuning {
   readonly bigEmberPercent: number
   readonly bigSizeCutoff: number
   readonly minSize: number
-  readonly sizeSpread: number
+  readonly maxSize: number
   readonly originY: number
   readonly gravity: number
   readonly sizeGravityBias: number
@@ -29,7 +29,7 @@ export const DEFAULT_SPARK_TUNING: SparkTuning = {
   bigEmberPercent: 30,
   bigSizeCutoff: 70,
   minSize: 4,
-  sizeSpread: 6,
+  maxSize: 10,
   originY: 0.12,
   gravity: 10,
   sizeGravityBias: 0.35,
@@ -133,7 +133,7 @@ export function createSparks() {
         const sizeProgress = n < bigCount
           ? bigCutoff + sizeRoll * (1 - bigCutoff)
           : sizeRoll * bigCutoff
-        sizes[i] = tuning.minSize + sizeProgress * tuning.sizeSpread
+        sizes[i] = THREE.MathUtils.lerp(tuning.minSize, tuning.maxSize, sizeProgress)
         originsY[i] = tuning.originY
         fadePowers[i] = tuning.fadePower
         endSizes[i] = tuning.endSize
