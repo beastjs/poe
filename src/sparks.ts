@@ -108,6 +108,13 @@ export function createSparks() {
 
   return {
     points,
+    clear() {
+      lifetimes.fill(0)
+      heat.fill(0)
+      end = 0
+      points.visible = false
+      geometry.setDrawRange(0, 0)
+    },
     spawn(nowMs: number, tuning = DEFAULT_SPARK_TUNING) {
       // A saturated pool drops new sparks rather than replacing live ones.
       const requested = THREE.MathUtils.clamp(Math.round(tuning.particleCount), 0, MAX_PARTICLE_COUNT)

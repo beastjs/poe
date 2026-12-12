@@ -1,0 +1,86 @@
+import { useRef, useState } from 'octane'
+import type { TuningTab } from '../../impact-tuning'
+
+module
+  interface BackupProps {
+    effect: TuningTab | 'slash'
+    format: string
+    tuning: object
+    onApply: (raw: unknown) => void
+  }
+
+  const MAX_BACKUP_LENGTH = 65536;
+
+  function backupFilename(effect: TuningTab | 'slash'): string {
+    const moods = effect === 'explosion'
+      ? ['grumpy', 'thunderous', 'dusty', 'rowdy', 'smoldering', 'rumbling', 'sneaky', 'crispy']
+      : effect === 'slash' ? ['whistling', 'wicked', 'shimmering', 'sneaky', 'snappy', 'silky', 'zippy', 'spicy']
+      : ['fizzy', 'snappy', 'sparky', 'zippy', 'jumpy', 'scrappy', 'spiky', 'wobbly'];
+    const mood = moods[Math.floor(Math.random() * moods.length)];
+    return mood + '-' + effect + '.json';
+  }
+
+props { effect, format, tuning, onApply }: BackupProps
+
+setup
+  const slashTargets = effect === 'slash';
+  const backupInput = useRef<HTMLInputElement | null>(null);
+  const [backupText, setBackupText] = useState('');
+  const [backupNotice, setBackupNotice] = useState<{ text: string; error: boolean } | null>(null);
+  const downloadBackup = () => {
+
+    const json = JSON.stringify({ format, version: 1, tuning }, null, 2) + '\n';
+    const url = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = backupFilename(effect);
+    document.body.append(link);
+    link.click();
+    link.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setBackupNotice({ text: slashTargets ? 'Magic Slash backup downloaded.' : 'Backup downloaded with both Fire tuning panels.', error: false });
+  };
+  const readBackupFile = async () => {
+    const input = backupInput.current;
+    const file = input?.files?.[0];
+    if (!input || !file) return;
+    input.value = '';
+    if (file.size > MAX_BACKUP_LENGTH) {
+      setBackupNotice({ text: 'This file is too large to be a tuning backup.', error: true });
+      return;
+    }
+    try {
+      const text = await file.text();
+      setBackupText(text);
+      setBackupNotice({ text: 'File loaded. Choose Apply JSON to restore the settings.', error: false });
+    } catch {
+      setBackupNotice({ text: 'Could not read the file. You can paste the JSON instead.', error: true });
+    }
+  };
+  const applyBackup = () => {
+    try {
+      if (!backupText.trim()) throw new Error('Choose a JSON file or paste a backup first.');
+      if (backupText.length > MAX_BACKUP_LENGTH) throw new Error('This file is too large to be a tuning backup.');
+      let raw: unknown;
+      try { raw = JSON.parse(backupText.replace(/^\uFEFF/, '')); }
+      catch { throw new Error('That is not valid JSON. Check the file or pasted text.'); }
+      onApply(raw);
+      setBackupText('');
+      setBackupNotice({ text: 'Tuning restored. Changes apply to the next burst.', error: false });
+    } catch (error) {
+      setBackupNotice({ text: error instanceof Error ? error.message : 'Could not restore tuning.', error: true });
+    }
+  };
+
+details(class="rounded-xl _border border-neutral-800 bg-neutral-900/40 px-4 py-3")
+  summary(class="cursor-pointer text-sm font-semibold text-neutral-200") #{slashTargets ? 'Magic Slash backup' : 'Tuning backup'}
+  div(class="mt-3 grid gap-2")
+    p(class="text-xs text-neutral-400") #{slashTargets ? 'Export the slash, color, and mist settings. Choose a file or paste JSON to restore them.' : 'Export both Fire tuning panels. Choose a file or paste JSON to restore them.'}
+    div(class="flex flex-wrap gap-2")
+      button(type="button" onClick={downloadBackup} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Download JSON
+      button(type="button" onClick={() => backupInput.current?.click()} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-200 hover:bg-neutral-800") Choose JSON file
+      input(type="file" accept=".json,application/json" hidden ref={backupInput} onChange={readBackupFile})
+    label(for="tuning-backup-json" class="text-xs text-neutral-300") Backup JSON
+    textarea(id="tuning-backup-json" rows={4} spellcheck={false} placeholder="Paste backup JSON here" value={backupText} onInput={(event) => setBackupText(event.currentTarget.value)} class="w-full resize-y rounded-md border border-neutral-700 bg-[#0e0e0e] px-2 py-1.5 font-mono text-xs text-neutral-200")
+    button(type="button" onClick={applyBackup} class="justify-self-start rounded-md border border-[#f0f0f0]/40 px-3 py-1.5 text-sm text-[#f0f0f0] hover:bg-[#f0f0f0]/10") Apply JSON
+    p(role="status" class={backupNotice?.error ? 'text-xs text-red-300' : 'text-xs text-neutral-300'}) #{backupNotice?.text ?? ''}

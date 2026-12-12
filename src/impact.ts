@@ -1,4 +1,6 @@
+import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 import * as THREE from 'three'
+import { createMagicSlash } from './magic-slash'
 import { createSparks, DEFAULT_SPARK_TUNING, type SparkTuning } from './sparks'
 import { createSmoke, DEFAULT_SMOKE_TUNING, type SmokeTuning } from './smoke'
 import { createDebris } from './debris'
@@ -26,6 +28,9 @@ export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
 
 export interface ImpactScene {
   burst(tuning?: ImpactTuning): void
+  setSlashTargets(enabled: boolean): void
+  slashTarget(index: number): void
+  setSlashTuning(tuning: SlashTuning): void
   setPaused(paused: boolean): void
   setSmokeEnabled(enabled: boolean): void
   setExplosionEnabled(enabled: boolean): void
@@ -84,12 +89,15 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const smoke = createSmoke(camera)
   const shockwave = createShockwave()
   const debris = createDebris()
+  const sword = createMagicSlash(camera, renderer)
+  scene.add(sword.group)
   shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
   sparks.points.renderOrder = 2
   flash.renderOrder = 3
   scene.add(debris.mesh, shockwave.mesh, smoke.mesh, sparks.points, flash, smoke.glareMesh)
 
+  let slashTuning = DEFAULT_SLASH_TUNING
   let smokeEnabled = true
   let explosionEnabled = false
   let startedAt = Number.NEGATIVE_INFINITY
@@ -108,7 +116,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   function draw(wallTime: number) {
     frame = null
     if (pausedTime !== null) return
-    const now = wallTime - timeOffset
+    // A queued animation-frame timestamp can predate a synchronous click render.
+    const now = Math.max(lastFrameTime, wallTime - timeOffset)
     lastFrameTime = now
     const seconds = Math.max(0, (now - startedAt) / 1_000)
     const progress = Math.min(1, seconds / flashTuning.flashSeconds)
@@ -121,7 +130,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const smokeAlive = smokeEnabled && smoke.update(now)
     const waveAlive = explosionEnabled && shockwave.update(now)
     const debrisAlive = explosionEnabled && debris.update(now)
-    if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive) frame = requestAnimationFrame(draw)
+    const slashAlive = sword.update(now)
+    if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive || slashAlive) frame = requestAnimationFrame(draw)
     renderer.render(scene, camera)
   }
 
@@ -142,9 +152,26 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   observer.observe(canvas)
   resize()
 
+  function slashTarget(index: number) {
+    if (pausedTime !== null || !sword.group.visible || index < 0) return
+    cancelFrame()
+    const wallTime = performance.now()
+    sword.fire(index, wallTime - timeOffset, slashTuning)
+    draw(wallTime)
+  }
+
+  function hitTarget(event: MouseEvent) {
+    if (!sword.group.visible || pausedTime !== null) return
+    const rect = canvas.getBoundingClientRect()
+    const x = (event.clientX - rect.left) / rect.width * 2 - 1
+    const y = 1 - (event.clientY - rect.top) / rect.height * 2
+    slashTarget(sword.pick(x, y))
+  }
+  canvas.addEventListener('click', hitTarget)
+
   return {
     burst(tuning = DEFAULT_IMPACT_TUNING) {
-      if (pausedTime !== null) return
+      if (pausedTime !== null || sword.group.visible) return
       cancelFrame()
       const wallTime = performance.now()
       startedAt = wallTime - timeOffset
@@ -160,6 +187,26 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
         debris.spawn(startedAt, tuning)
       }
       draw(wallTime)
+    },
+    setSlashTargets(enabled) {
+      if (enabled === sword.group.visible) return
+      cancelFrame()
+      plainFlash = false
+      flash.visible = false
+      sparks.clear()
+      smoke.clear()
+      shockwave.clear()
+      debris.clear()
+      sword.setEnabled(enabled)
+      renderer.render(scene, camera)
+    },
+    slashTarget,
+    setSlashTuning(tuning) {
+      if (slashTuning.magicMist && !tuning.magicMist) {
+        sword.clearMist()
+        renderer.render(scene, camera)
+      }
+      slashTuning = tuning
     },
     setSmokeEnabled(enabled) {
       smokeEnabled = enabled
@@ -195,10 +242,12 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     dispose() {
       cancelFrame()
       observer.disconnect()
+      canvas.removeEventListener('click', hitTarget)
       sparks.dispose()
       smoke.dispose()
       shockwave.dispose()
       debris.dispose()
+      sword.dispose()
       flashGeometry.dispose()
       flashMaterial.dispose()
       floorGeometry.dispose()

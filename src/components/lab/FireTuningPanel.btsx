@@ -1,0 +1,69 @@
+import { useRef } from 'octane'
+import type { KeyboardEvent } from 'octane'
+import ScrubField from '../ui/scrubfield.btsx'
+import { DEFAULT_IMPACT_TUNING, type ImpactTuning } from '../../impact'
+import { explosionGroups, tuningGroups, type TuningTab } from '../../impact-tuning'
+
+module
+  interface FirePanelProps {
+    activeTab: TuningTab
+    selectTab: (tab: TuningTab) => void
+    currentTuning: ImpactTuning
+    resetRevision: number
+    resetTuning: () => void
+    resetExplosion: () => void
+    setField: (key: keyof ImpactTuning, value: number) => void
+  }
+
+props { activeTab, selectTab, currentTuning, resetRevision, resetTuning, resetExplosion, setField }: FirePanelProps
+
+setup
+  const tabs = useRef<HTMLDivElement | null>(null);
+  const handleTabKeys = (event: KeyboardEvent<HTMLDivElement>) => {
+    let next: TuningTab;
+    if (event.key === 'Home') next = 'impact';
+    else if (event.key === 'End') next = 'explosion';
+    else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') next = activeTab === 'impact' ? 'explosion' : 'impact';
+    else return;
+    event.preventDefault();
+    selectTab(next);
+    tabs.current?.querySelector<HTMLButtonElement>('#tuning-tab-' + next)?.focus({ preventScroll: true });
+  };
+
+div
+  header(class="sticky top-0 z-10 grid gap-2 border-b border-neutral-800 bg-[#0e0e0e] p-2")
+    div.impact-tablist(ref={tabs} role="tablist" aria-label="Tuning panels" onKeyDown={handleTabKeys})
+      button.impact-tab(type="button" id="tuning-tab-impact" role="tab" aria-selected={activeTab === 'impact'} aria-controls="impact-tuning" tabindex={activeTab === 'impact' ? 0 : -1} onClick={() => selectTab('impact')}) Impact
+      button.impact-tab(type="button" id="tuning-tab-explosion" role="tab" aria-selected={activeTab === 'explosion'} aria-controls="explosion-tuning" tabindex={activeTab === 'explosion' ? 0 : -1} onClick={() => selectTab('explosion')}) Explosion
+
+  div(class="grid min-w-0 gap-3")
+    section(id="impact-tuning" role="tabpanel" aria-labelledby="tuning-tab-impact" hidden={activeTab !== 'impact'} class="grid scroll-mt-20 gap-4 rounded-xl border border-neutral-800 bg-neutral-900/40 p-4")
+      div(class="flex items-start justify-between gap-4")
+        div
+          h2(class="font-semibold") Impact tuning
+        button(type="button" onClick={resetTuning} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800") Reset
+
+      div(class="impact-tuning-grid")
+        each group in tuningGroups key group.label + ":max-size:" + resetRevision
+          fieldset(class="min-w-0 border-t border-neutral-800 pt-2")
+            legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-neutral-400") #{group.label}
+            div(class="grid min-w-0 gap-1.5")
+              each control in group.controls key control.key
+                ScrubField(label={control.label} value={currentTuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.key === 'maxSize' ? currentTuning.minSize : control.min} max={control.key === 'minSize' ? Math.min(control.max, currentTuning.maxSize) : control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" fineMultiplier={control.step === 1 ? 1 : 0.1} accent="#f0f0f0" chipColor="#262626" onChange={(value) => setField(control.key, value)})
+
+
+    section(id="explosion-tuning" role="tabpanel" aria-labelledby="tuning-tab-explosion" hidden={activeTab !== 'explosion'} class="grid scroll-mt-20 gap-4 rounded-xl _border border-[#f0f0f0]/25 bg-neutral-900/40 p-4")
+      div(class="flex items-start justify-between gap-4")
+        div
+          h2(class="font-semibold") Explosion tuning
+          // p(class="text-sm text-neutral-400") #{explosionEnabled ? 'The glowing cloud cools into ash. Changes apply to the next explosion.' : 'Turn on Explosion in the preview to use these settings.'}
+        button(type="button" onClick={resetExplosion} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800") Reset explosion
+      div(class="impact-tuning-grid")
+        each group in explosionGroups key group.label + ":" + resetRevision
+          fieldset(class="min-w-0 border-t border-neutral-800 pt-2")
+            legend(class="px-1 text-xs font-semibold uppercase tracking-widest text-neutral-400") #{group.label}
+            div(class="grid min-w-0 gap-1.5")
+              each control in group.controls key control.key
+                ScrubField(label={control.label} value={currentTuning[control.key]} defaultValue={DEFAULT_IMPACT_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit ?? ''} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setField(control.key, value)})
+    section
+      button(type="button" onClick={resetTuning} class="rounded-md border border-neutral-700 px-3 py-1.5 text-sm text-neutral-300 hover:bg-neutral-800") Reset

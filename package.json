@@ -16,6 +16,7 @@
   "dependencies": {
     "@octanejs/base-ui": "0.2.3",
     "@octanejs/motion": "0.3.7",
+    "@octanejs/nuqs": "^0.1.74",
     "beast-tsrx": "0.33.0",
     "clsx": "^2.1.1",
     "octane": "0.33.0",

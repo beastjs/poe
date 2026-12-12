@@ -1,0 +1,5 @@
+import { NuqsAdapter } from '@octanejs/nuqs/adapters/react'
+import App from './App.btsx'
+
+NuqsAdapter
+  App

@@ -1,0 +1,44 @@
+import ScrubField from '../ui/scrubfield.btsx'
+import { DEFAULT_SLASH_TUNING, MIST_CONTROLS, SLASH_CONTROLS, type SlashNumericKey, type SlashTuning } from '../../slash-tuning'
+
+module
+  interface SlashPanelProps {
+    slashTuning: SlashTuning
+    slashRevision: number
+    saveSlashTuning: (tuning: SlashTuning) => void
+    resetSlashTuning: () => void
+  }
+
+props { slashTuning, slashRevision, saveSlashTuning, resetSlashTuning }: SlashPanelProps
+
+setup
+  const setSlashField = (key: SlashNumericKey, value: number) => {
+    const next = key === 'minLength' ? Math.min(value, slashTuning.maxLength) :
+      key === 'maxLength' ? Math.max(value, slashTuning.minLength) :
+      key === 'minThickness' ? Math.min(value, slashTuning.maxThickness) :
+      key === 'maxThickness' ? Math.max(value, slashTuning.minThickness) : value;
+    saveSlashTuning({ ...slashTuning, [key]: next });
+  };
+
+section(class="grid gap-2 p-4")
+  div(class="flex items-start justify-between gap-2")
+    h2(class="font-semibold") Magic Slash
+    button(type="button" onClick={resetSlashTuning} class="rounded-md border border-neutral-700 px-3 py-1 text-sm hover:bg-neutral-800") Reset
+  // p(class="text-sm text-neutral-400") One cut per hit. Curve radius at 0 keeps it straight. Smaller positive radii bend it more.
+  label(class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+    span Magic mist
+    input(type="checkbox" checked={slashTuning.magicMist} onChange={(event) => saveSlashTuning({ ...slashTuning, magicMist: event.currentTarget.checked })} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
+  if slashTuning.magicMist
+    div(class="grid gap-1.5")
+      each control in MIST_CONTROLS key control.key + ":" + slashRevision
+        ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})
+  div(class="grid grid-cols-2 gap-2")
+    label(class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-300")
+      span Blade color
+      input(type="color" value={slashTuning.bladeColor} onInput={(event) => saveSlashTuning({ ...slashTuning, bladeColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+    label(class="flex flex-wrap items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-300")
+      span Halo color
+      input(type="color" value={slashTuning.haloColor} onInput={(event) => saveSlashTuning({ ...slashTuning, haloColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+  div(class="grid min-w-0 gap-1.5 pt-2")
+    each control in SLASH_CONTROLS key control.key + ":" + slashRevision
+      ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.key === 'maxLength' ? slashTuning.minLength : control.key === 'maxThickness' ? slashTuning.minThickness : control.min} max={control.key === 'minLength' ? slashTuning.maxLength : control.key === 'minThickness' ? slashTuning.maxThickness : control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})
