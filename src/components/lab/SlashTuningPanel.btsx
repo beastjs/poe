@@ -1,5 +1,5 @@
 import ScrubField from '../ui/scrubfield.btsx'
-import { DEFAULT_SLASH_TUNING, MIST_CONTROLS, SLASH_CONTROLS, type SlashNumericKey, type SlashTuning } from '../../slash-tuning'
+import { BLOOD_CONTROLS, CHIP_CONTROLS, DEFAULT_SLASH_TUNING, MIST_CONTROLS, SLASH_CONTROLS, STREAK_CONTROLS, type SlashNumericKey, type SlashTuning } from '../../slash-tuning'
 
 module
   interface SlashPanelProps {
@@ -42,3 +42,31 @@ section(class="grid gap-2 p-4")
   div(class="grid min-w-0 gap-1.5 pt-2")
     each control in SLASH_CONTROLS key control.key + ":" + slashRevision
       ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.key === 'maxLength' ? slashTuning.minLength : control.key === 'maxThickness' ? slashTuning.minThickness : control.min} max={control.key === 'minLength' ? slashTuning.maxLength : control.key === 'minThickness' ? slashTuning.maxThickness : control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})
+  section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-3" aria-label="Blade Streaks")
+    h3(class="text-sm font-semibold text-neutral-200") Blade Streaks
+    p(class="text-xs text-neutral-400") Spread fans inward on curved cuts. Set Count to zero to turn streaks off.
+    each control in STREAK_CONTROLS key control.key + ":" + slashRevision
+      ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})
+  section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-3" aria-label="Metal Chips")
+    label(class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+      span Metal Chips
+      input(type="checkbox" checked={slashTuning.metalChips} onChange={(event) => saveSlashTuning({ ...slashTuning, metalChips: event.currentTarget.checked })} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
+    if slashTuning.metalChips
+      div(class="grid min-w-0 gap-1.5")
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-300")
+          span Chip Color
+          input(type="color" value={slashTuning.chipColor} onInput={(event) => saveSlashTuning({ ...slashTuning, chipColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+        p(class="text-xs text-neutral-400") Slash bias sets how many chips follow the cut. Chip spread sets how wide they fan out. Only the longest chips can get a red tip.
+        each control in CHIP_CONTROLS key control.key + ":" + slashRevision
+          ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})
+  section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-3" aria-label="Blood")
+    label(class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+      span Blood
+      input(type="checkbox" checked={slashTuning.blood} onChange={(event) => saveSlashTuning({ ...slashTuning, blood: event.currentTarget.checked })} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
+    if slashTuning.blood
+      div(class="grid min-w-0 gap-1.5")
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-xs text-neutral-300")
+          span Blood Color
+          input(type="color" value={slashTuning.bloodColor} onInput={(event) => saveSlashTuning({ ...slashTuning, bloodColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+        each control in BLOOD_CONTROLS key control.key + ":" + slashRevision
+          ScrubField(label={control.label} value={slashTuning[control.key]} defaultValue={DEFAULT_SLASH_TUNING[control.key]} min={control.min} max={control.max} step={control.step} suffix={control.unit} size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => setSlashField(control.key, value)})

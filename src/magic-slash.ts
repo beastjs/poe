@@ -1,4 +1,7 @@
+import { createBloodSplats } from './blood-splats'
+import { createHitSplinters, createSplinterPool, type SlashContact } from './hit-splinters'
 import { createMagicMist } from './magic-mist'
+import { disposePracticeEnemy, loadPracticeEnemy } from './practice-enemy'
 import * as THREE from 'three'
 import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 
@@ -6,8 +9,10 @@ const HEIGHT = 0.67
 const MAX_SIMULTANEOUS = 16
 const FULL_TURN = 2 * Math.PI
 const STROKE_HALF_HEIGHT = 0.92
+const SWEEP_FROM = -0.45
+const SWEEP_TO = 0.82
 
-export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRenderer) {
+export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRenderer, onTargetReady?: () => void) {
   const group = new THREE.Group()
   const plane = new THREE.PlaneGeometry(2, 2)
   const material = new THREE.ShaderMaterial({
@@ -93,13 +98,50 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   const base = new THREE.Mesh(baseGeometry, baseMaterial)
   base.position.y = 0.024
   base.rotation.x = -Math.PI / 2
-  group.add(target, base)
+  const fill = new THREE.HemisphereLight(0xf2f5ff, 0x9b8174, 2.0)
+  const key = new THREE.DirectionalLight(0xffe9d5, 2.8)
+  key.position.set(2.5, 4, 4)
+  const splinters = createHitSplinters()
+  const bloodSplats = createBloodSplats()
+  const blood = createHitSplinters('blood', bloodSplats)
+  const bladeStreaks = createSplinterPool('blade')
+  const streakOrigin = new THREE.Vector3()
+  const streakVelocity = new THREE.Vector3()
+  const streakInward = new THREE.Vector3()
+  const contactLocal = new THREE.Vector3()
+  const chipDirection = new THREE.Vector3()
+  const inverseCut = new THREE.Quaternion()
+
+  function shedBladeStreaks(mesh: THREE.Mesh, start: number, sweep: number, length: number,
+      tuning: SlashTuning, color: THREE.Color) {
+    const { curveRadius, streakCount, streakLife, streakLength, streakWidth, streakSpeed, streakSpread, streakGlow } = tuning
+    if (streakCount <= 0 || streakGlow <= 0) return
+    bladeStreaks.begin(start)
+    const radius = Math.max(curveRadius, 1.15 * length)
+    for (let i = 0; i < streakCount; i++) {
+      const progress = 0.08 + (i + Math.random() * 0.8) * (0.84 / streakCount)
+      const x = THREE.MathUtils.lerp(SWEEP_FROM, SWEEP_TO, progress) * length
+      const root = Math.sqrt(Math.max(0.0001, radius * radius - x * x))
+      const y = curveRadius > 0 ? x * x / (radius + root) : 0
+      const slope = curveRadius > 0 ? x / root : 0
+      const side = curveRadius > 0 ? Math.tan(THREE.MathUtils.degToRad(Math.random() * streakSpread)) : 0
+      streakInward.set(-slope, 1, 0).normalize().applyQuaternion(mesh.quaternion)
+      streakOrigin.set(x, y, 0.021).applyQuaternion(mesh.quaternion).add(mesh.position)
+      streakVelocity.set(1 - slope * side, slope + side, 0).normalize()
+        .multiplyScalar(streakSpeed * (1.9 + Math.random() * 1.7)).applyQuaternion(mesh.quaternion)
+      bladeStreaks.add(streakOrigin, streakVelocity, start + sweep * progress, streakLife * (0.685 + Math.random() * 0.63),
+        streakLength * (0.09 + Math.random() * 0.14), streakWidth * (0.009 + Math.random() * 0.007),
+        streakGlow * (0.75 + Math.random() * 0.55), color, streakInward, curveRadius > 0 ? radius : 0)
+    }
+    bladeStreaks.flush()
+  }
+  group.add(target, base, fill, key, splinters.mesh, blood.mesh, bloodSplats.mesh, bladeStreaks.mesh)
   const towardsCamera = new THREE.Vector3()
   camera.getWorldDirection(towardsCamera).negate()
   const center = origin.clone().addScaledVector(towardsCamera, 0.38)
   const strokes = Array.from({ length: MAX_SIMULTANEOUS }, () => {
     const mesh = new THREE.Mesh(plane, material.clone())
-    mesh.position.copy(origin).addScaledVector(towardsCamera, 0.38)
+    mesh.position.copy(center)
     mesh.renderOrder = 8
     mesh.visible = false
     group.add(mesh)
@@ -110,14 +152,64 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   const pickRadiusSq = 0.49 ** 2
   let heading: number | undefined
   let cursor = 0
+  let enemy: THREE.Object3D | undefined
+  let defaultContact: SlashContact | undefined
+  const normalMatrix = new THREE.Matrix3()
+  function surfaceContact(hit: THREE.Intersection): SlashContact {
+    const normal = hit.face?.normal.clone().applyNormalMatrix(normalMatrix.getNormalMatrix(hit.object.matrixWorld)) ?? towardsCamera.clone()
+    if (normal.dot(raycaster.ray.direction) > 0) normal.negate()
+    return { point: hit.point, normal }
+  }
+  let loading = false
+  let disposed = false
   group.visible = false
+
+  function loadTarget() {
+    if (loading || enemy || disposed) return
+    loading = true
+    void loadPracticeEnemy().then(model => {
+      if (disposed) {
+        disposePracticeEnemy(model)
+        return
+      }
+      enemy = model
+      group.add(model)
+      target.visible = false
+      base.visible = false
+      const bounds = new THREE.Box3().setFromObject(model, true)
+      const size = bounds.getSize(new THREE.Vector3())
+      const hitCenter = bounds.getCenter(new THREE.Vector3())
+      hitCenter.y = bounds.min.y + size.y * 0.58
+      const front = size.dot(towardsCamera.clone().set(
+        Math.abs(towardsCamera.x), Math.abs(towardsCamera.y), Math.abs(towardsCamera.z),
+      )) * 0.5
+      center.copy(hitCenter).addScaledVector(towardsCamera, front + 0.06)
+      raycaster.setFromCamera(pointer.copy(hitCenter.clone().project(camera)), camera)
+      const chest = raycaster.intersectObject(model, true)[0]
+      defaultContact = chest ? surfaceContact(chest) : { point: center.clone(), normal: towardsCamera.clone() }
+      for (const stroke of strokes) {
+        stroke.mesh.position.copy(center)
+        stroke.mist?.dispose()
+        if (stroke.mist) group.remove(stroke.mist.mesh)
+        stroke.mist = undefined
+      }
+      onTargetReady?.()
+    }).catch(error => {
+      console.warn('Could not load the practice enemy; using the placeholder.', error)
+    }).finally(() => { loading = false })
+  }
 
   return {
     group,
     setEnabled(enabled: boolean) {
       group.visible = enabled
+      if (enabled) loadTarget()
       if (!enabled) {
         heading = undefined
+        splinters.clear()
+        blood.clear()
+        bloodSplats.clear()
+        bladeStreaks.clear()
         for (const stroke of strokes) {
           stroke.start = -Infinity
           stroke.mesh.visible = false
@@ -126,6 +218,13 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
         }
       }
     },
+    clearMetalChips() {
+      splinters.clear()
+    },
+    clearBlood() {
+      blood.clear()
+      bloodSplats.clear()
+    },
     clearMist() {
       for (const stroke of strokes) {
         stroke.mist?.clear()
@@ -133,11 +232,15 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       }
     },
     pick(x: number, y: number) {
-      if (!group.visible) return -1
+      if (!group.visible) return undefined
       raycaster.setFromCamera(pointer.set(x, y), camera)
-      return raycaster.ray.distanceSqToSegment(base.position, origin) <= pickRadiusSq ? 0 : -1
+      if (enemy) {
+        const hit = raycaster.intersectObject(enemy, true)[0]
+        return hit ? { contact: surfaceContact(hit) } : undefined
+      }
+      return raycaster.ray.distanceSqToSegment(base.position, origin) <= pickRadiusSq ? {} : undefined
     },
-    fire(index: number, now: number, tuning: SlashTuning) {
+    fire(index: number, now: number, tuning: SlashTuning, contact = defaultContact) {
       if (!group.visible || index !== 0) return
       // Reverse to the side the last stroke exited, with a random pivot on that side.
       heading = heading === undefined ? Math.random() * FULL_TURN :
@@ -151,12 +254,24 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       stroke.mesh.quaternion.copy(camera.quaternion)
       stroke.mesh.rotateZ(heading)
       stroke.mesh.scale.set(length, STROKE_HALF_HEIGHT, 1)
+      if (contact && (tuning.metalChips || tuning.blood)) {
+        inverseCut.copy(stroke.mesh.quaternion).invert()
+        contactLocal.copy(contact.point).sub(stroke.mesh.position).applyQuaternion(inverseCut)
+        const x = THREE.MathUtils.clamp(contactLocal.x, -0.8 * length, 0.8 * length)
+        const radius = Math.max(tuning.curveRadius, 1.15 * length)
+        const slope = tuning.curveRadius > 0 ? x / Math.sqrt(radius * radius - x * x) : 0
+        chipDirection.set(1, slope, 0).normalize().applyQuaternion(stroke.mesh.quaternion)
+        if (tuning.metalChips) splinters.burst(contact, towardsCamera, now, chipDirection, tuning)
+        if (tuning.blood) blood.burst(contact, towardsCamera, now, chipDirection, tuning)
+      }
       stroke.mesh.material.uniforms.curveRadius.value = tuning.curveRadius
       stroke.mesh.material.uniforms.halfLength.value = length
       stroke.mesh.material.uniforms.thickness.value = THREE.MathUtils.lerp(tuning.minThickness, tuning.maxThickness, Math.random())
       stroke.mesh.material.uniforms.bladeColor.value.setStyle(tuning.bladeColor, THREE.LinearSRGBColorSpace)
       stroke.mesh.material.uniforms.haloColor.value.setStyle(tuning.haloColor, THREE.LinearSRGBColorSpace)
       stroke.mesh.material.uniforms.haloGain.value = tuning.glow
+      shedBladeStreaks(stroke.mesh, now, stroke.sweep, length, tuning,
+        stroke.mesh.material.uniforms.haloColor.value)
       stroke.mistEnabled = tuning.magicMist
       stroke.mistHead = undefined
       if (stroke.mistEnabled && renderer) {
@@ -169,14 +284,17 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
     },
     update(now: number) {
       if (!group.visible) return false
-      let playing = false
+      let playing = splinters.update(now)
+      if (blood.update(now)) playing = true
+      if (bloodSplats.update(now)) playing = true
+      if (bladeStreaks.update(now)) playing = true
       for (const stroke of strokes) {
         const { mesh, start, sweep, trail, mist } = stroke
         const elapsed = now - start
         const lifetime = sweep + trail
         mesh.visible = elapsed >= 0 && elapsed < lifetime
         if (mist && stroke.mistEnabled && elapsed >= 0) {
-          const head = Math.min(0.8, THREE.MathUtils.lerp(-0.45, 0.82, Math.min(1, elapsed / sweep)))
+          const head = Math.min(0.8, THREE.MathUtils.lerp(SWEEP_FROM, SWEEP_TO, Math.min(1, elapsed / sweep)))
           if (stroke.mistHead === undefined || head > stroke.mistHead) {
             const { curveRadius, halfLength } = mesh.material.uniforms
             mist.emit(stroke.mistHead ?? head, head, halfLength.value, curveRadius.value, now)
@@ -187,13 +305,19 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
         if (!mesh.visible) continue
         const progress = Math.min(1, elapsed / sweep)
         const uniforms = mesh.material.uniforms
-        uniforms.head.value = THREE.MathUtils.lerp(-0.45, 0.82, progress)
+        uniforms.head.value = THREE.MathUtils.lerp(SWEEP_FROM, SWEEP_TO, progress)
         uniforms.sweepShare.value = sweep / lifetime
         uniforms.age.value = elapsed / lifetime
       }
       return playing
     },
     dispose() {
+      disposed = true
+      splinters.dispose()
+      blood.dispose()
+      bloodSplats.dispose()
+      bladeStreaks.dispose()
+      if (enemy) disposePracticeEnemy(enemy)
       for (const { mesh, mist } of strokes) {
         mesh.material.dispose()
         mist?.dispose()

@@ -1,3 +1,4 @@
+import type { SlashContact } from './hit-splinters'
 import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 import * as THREE from 'three'
 import { createMagicSlash } from './magic-slash'
@@ -89,7 +90,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const smoke = createSmoke(camera)
   const shockwave = createShockwave()
   const debris = createDebris()
-  const sword = createMagicSlash(camera, renderer)
+  const sword = createMagicSlash(camera, renderer, () => renderer.render(scene, camera))
   scene.add(sword.group)
   shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
@@ -152,11 +153,11 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   observer.observe(canvas)
   resize()
 
-  function slashTarget(index: number) {
+  function slashTarget(index: number, contact?: SlashContact) {
     if (pausedTime !== null || !sword.group.visible || index < 0) return
     cancelFrame()
     const wallTime = performance.now()
-    sword.fire(index, wallTime - timeOffset, slashTuning)
+    sword.fire(index, wallTime - timeOffset, slashTuning, contact)
     draw(wallTime)
   }
 
@@ -165,7 +166,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const rect = canvas.getBoundingClientRect()
     const x = (event.clientX - rect.left) / rect.width * 2 - 1
     const y = 1 - (event.clientY - rect.top) / rect.height * 2
-    slashTarget(sword.pick(x, y))
+    const hit = sword.pick(x, y)
+    if (hit) slashTarget(0, hit.contact)
   }
   canvas.addEventListener('click', hitTarget)
 
@@ -202,11 +204,14 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     },
     slashTarget,
     setSlashTuning(tuning) {
-      if (slashTuning.magicMist && !tuning.magicMist) {
-        sword.clearMist()
-        renderer.render(scene, camera)
-      }
+      const clearMist = slashTuning.magicMist && !tuning.magicMist
+      const clearBlood = slashTuning.blood && !tuning.blood
+      const clearChips = slashTuning.metalChips && !tuning.metalChips
+      if (clearMist) sword.clearMist()
+      if (clearChips) sword.clearMetalChips()
+      if (clearBlood) sword.clearBlood()
       slashTuning = tuning
+      if (clearMist || clearChips || clearBlood) renderer.render(scene, camera)
     },
     setSmokeEnabled(enabled) {
       smokeEnabled = enabled
