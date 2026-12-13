@@ -16,6 +16,9 @@ section(class="grid gap-3 p-4" aria-label="Ranged Arrow tuning")
     h2(class="font-semibold") Ranged Arrow
     button(type="button" onClick={onReset} class="rounded-md border border-neutral-700 px-3 py-1 text-sm hover:bg-neutral-800") Reset
   p(class="text-xs text-neutral-400") Move the markers live: X is sideways, Y is height, and Z is depth. Arrows keep their original path, but can miss a moving target.
+  label(class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+    span Use MS Archer
+    input(type="checkbox" checked={tuning.useArcher} onChange={(event) => onChange({ ...tuning, useArcher: event.currentTarget.checked })} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
   section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-2" aria-label="Projectile")
     label(class="flex items-center justify-between gap-2 text-sm text-neutral-200")
       span Projectile Shape

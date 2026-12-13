@@ -4,10 +4,12 @@ import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './
 import { createSplinterPool } from './hit-splinters'
 import svModelUrl from './lib/models/sv.glb?url'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
+import { BOW_RELEASE_MS, loadRangedArcher } from './ranged-archer'
 import { createRangedHitReaction } from './ranged-hit-reaction'
 
 const TRAIL_SAMPLES = 18
 const SHAFT_LENGTH = 0.22
+const ARCHER_RELEASE_LIFT = 0.39
 const BODY_LENGTH: Record<ProjectileShape, number> = {
   arrow: 0.3,
   shaft: SHAFT_LENGTH,
@@ -55,7 +57,7 @@ function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Ve
   return out
 }
 
-export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => void) {
+export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRenderer, onTargetReady?: () => void) {
   const group = new THREE.Group()
   group.visible = false
   const airWave = createProjectileAirWave()
@@ -131,6 +133,8 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   launcher.add(tube)
   const barrelForward = new THREE.Vector3(0, 0, 1)
   const barrelAxis = new THREE.Vector3()
+  const archerOrigin = new THREE.Vector3()
+  const archerAxis = new THREE.Vector3()
 
   const board = new THREE.Group()
   const fallback = new THREE.Group()
@@ -163,6 +167,38 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   let animationStartedAt: number | undefined
   let loadingSV = false
   let disposed = false
+  let archer: Awaited<ReturnType<typeof loadRangedArcher>> | undefined
+  let loadingArcher = false
+  let archerUnavailable = false
+  let currentTuning = DEFAULT_ARROW_TUNING
+  let recoil = 0
+  let bowShotAge = Infinity
+  let lastArcherShot = -Infinity
+  let recoilFrom = 0
+
+  function archerRecoilAt(now: number) {
+    const age = now - lastArcherShot
+    if (age < 20) return THREE.MathUtils.lerp(recoilFrom, 1, THREE.MathUtils.smoothstep(age, 0, 20))
+    return 1 - THREE.MathUtils.smoothstep(age, 20, 155)
+  }
+
+  function loadArcher() {
+    if (archer || loadingArcher || archerUnavailable || disposed) return
+    loadingArcher = true
+    void loadRangedArcher(renderer).then(model => {
+      if (disposed) {
+        model.dispose()
+        return
+      }
+      archer = model
+      group.add(model.frame)
+      setPositions(currentTuning)
+      if (group.visible) onTargetReady?.()
+    }).catch(error => {
+      archerUnavailable = true
+      console.warn('Could not load MS and the Alliance Bow; using the tube.', error)
+    }).finally(() => { loadingArcher = false })
+  }
   const targetBounds = new THREE.Box3()
 
   function updateTargetTransform() {
@@ -211,12 +247,28 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
   }
 
   function setPositions(tuning: ArrowTuning) {
+    currentTuning = tuning
+    if (!tuning.useArcher) {
+      lastArcherShot = -Infinity
+      recoil = 0
+      bowShotAge = Infinity
+    }
+    if (group.visible && tuning.useArcher) loadArcher()
     launcher.position.set(tuning.launchX, tuning.launchY, tuning.launchZ)
     board.position.set(tuning.targetX, tuning.targetY, tuning.targetZ)
     board.rotation.y = THREE.MathUtils.degToRad(tuning.targetRotation)
     barrelAxis.subVectors(board.position, launcher.position).y += 4 * tuning.arcHeight
     if (barrelAxis.lengthSq() < 1e-8) barrelAxis.copy(barrelForward)
     launcher.quaternion.setFromUnitVectors(barrelForward, barrelAxis.normalize())
+    archerOrigin.copy(launcher.position).y += ARCHER_RELEASE_LIFT
+    archerAxis.subVectors(board.position, archerOrigin).y += 4 * tuning.arcHeight
+    if (archerAxis.lengthSq() < 1e-8) archerAxis.copy(barrelForward)
+    archerAxis.normalize()
+    launcher.visible = !archer || !tuning.useArcher
+    if (archer) {
+      archer.frame.visible = tuning.useArcher
+      if (tuning.useArcher) archer.pose(archerOrigin, archerAxis, recoil, bowShotAge)
+    }
     const height = Math.max(0.04, tuning.targetY - 0.2)
     for (const rail of rails) {
       rail.scale.y = height
@@ -543,54 +595,70 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     return tangent.lengthSq() > 1e-12 ? tangent.normalize() : tangent.copy(up)
   }
 
+  function fire(now: number, tuning: ArrowTuning) {
+    let shot = shots.find(
+      (candidate) =>
+        candidate.start === -Infinity ||
+        now - candidate.endedAt >=
+          1_000 * Math.max(candidate.tuning.trailFade, candidate.hit ? candidate.tuning.hitLife : 0)
+    )
+    if (!shot) {
+      if (shots.length >= 48) return false
+      shot = createShot()
+      shots.push(shot)
+    }
+    shot.start = now
+    shot.tuning = { ...tuning }
+    for (const [shape, object] of Object.entries(shot.shapes)) object.visible = shape === tuning.shape
+    if (tuning.projectileColor === DEFAULT_ARROW_TUNING.projectileColor) {
+      shot.materials.forEach((material, i) => material.color.copy(shot.palette[i].color))
+    } else {
+      shot.materials.forEach((material, i) => {
+        material.color.setStyle(tuning.projectileColor)
+        if (i === 0 || i === 2) material.color.lerp(white, 0.25)
+      })
+    }
+    const trailUniforms = shot.trail.material.uniforms
+    trailUniforms.noiseAmount.value = tuning.trailNoise / 100
+    trailUniforms.seed.value = (now * 0.0071) % 13
+    const tint: THREE.Color = trailUniforms.tint.value
+    if (tuning.trailColor === DEFAULT_ARROW_TUNING.trailColor) tint.setRGB(0.22, 0.9, 0.68)
+    else tint.setStyle(tuning.trailColor, THREE.LinearSRGBColorSpace)
+    shot.from.set(tuning.launchX, tuning.launchY, tuning.launchZ)
+    shot.to.set(tuning.targetX, tuning.targetY, tuning.targetZ)
+    varyAim(shot.from, shot.to, tuning.shotSpread)
+    shedLaunchStreaks(shot.from, shot.to, tint, now, tuning)
+    // The launch pose only calibrates the speed. It does not reserve a hit.
+    shot.aimProgress = Math.max(0.001, findContact(shot.from, shot.to, tuning.arcHeight, 0, 1) ?? 1)
+    shot.maxProgress = missLimit(shot.from, shot.to, tuning.arcHeight)
+    shot.progress = 0
+    shot.endedAt = Infinity
+    shot.hit = false
+    shot.anchor.mesh = undefined
+    return true
+  }
+
   return {
     group,
     setEnabled(enabled: boolean) {
       group.visible = enabled
-      if (enabled) loadSV()
+      if (enabled) {
+        loadSV()
+        if (currentTuning.useArcher) loadArcher()
+      }
       else animationStartedAt = undefined
     },
     setPositions,
     launch(now: number, tuning = DEFAULT_ARROW_TUNING) {
-      let shot = shots.find(
-        (candidate) =>
-          candidate.start === -Infinity ||
-          now - candidate.endedAt >=
-            1_000 * Math.max(candidate.tuning.trailFade, candidate.hit ? candidate.tuning.hitLife : 0)
-      )
-      if (!shot) {
-        if (shots.length >= 48) return
-        shot = createShot()
-        shots.push(shot)
+      if (!archer || !tuning.useArcher) {
+        fire(now, tuning)
+        return
       }
-      shot.start = now
-      shot.tuning = { ...tuning }
-      for (const [shape, object] of Object.entries(shot.shapes)) object.visible = shape === tuning.shape
-      if (tuning.projectileColor === DEFAULT_ARROW_TUNING.projectileColor) {
-        shot.materials.forEach((material, i) => material.color.copy(shot.palette[i].color))
-      } else {
-        shot.materials.forEach((material, i) => {
-          material.color.setStyle(tuning.projectileColor)
-          if (i === 0 || i === 2) material.color.lerp(white, 0.25)
-        })
+      const { x: launchX, y: launchY, z: launchZ } = archerOrigin
+      if (fire(now, { ...tuning, launchX, launchY, launchZ })) {
+        recoilFrom = archerRecoilAt(now)
+        lastArcherShot = now
       }
-      const trailUniforms = shot.trail.material.uniforms
-      trailUniforms.noiseAmount.value = tuning.trailNoise / 100
-      trailUniforms.seed.value = (now * 0.0071) % 13
-      const tint: THREE.Color = trailUniforms.tint.value
-      if (tuning.trailColor === DEFAULT_ARROW_TUNING.trailColor) tint.setRGB(0.22, 0.9, 0.68)
-      else tint.setStyle(tuning.trailColor, THREE.LinearSRGBColorSpace)
-      shot.from.set(tuning.launchX, tuning.launchY, tuning.launchZ)
-      shot.to.set(tuning.targetX, tuning.targetY, tuning.targetZ)
-      varyAim(shot.from, shot.to, tuning.shotSpread)
-      shedLaunchStreaks(shot.from, shot.to, tint, now, tuning)
-      // The launch pose only calibrates the speed. It does not reserve a hit.
-      shot.aimProgress = Math.max(0.001, findContact(shot.from, shot.to, tuning.arcHeight, 0, 1) ?? 1)
-      shot.maxProgress = missLimit(shot.from, shot.to, tuning.arcHeight)
-      shot.progress = 0
-      shot.endedAt = Infinity
-      shot.hit = false
-      shot.anchor.mesh = undefined
     },
     update(now: number) {
       airWave.begin(now)
@@ -600,6 +668,12 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         animationStartedAt ??= now
         svMixer.setTime(((now - animationStartedAt) / 1_000) % svClip.duration)
         sv.updateMatrixWorld(true)
+      }
+      if (archer && currentTuning.useArcher && (lastArcherShot > -Infinity || recoil > 0)) {
+        recoil = archerRecoilAt(now)
+        bowShotAge = Math.max(0, now - lastArcherShot)
+        archer.pose(archerOrigin, archerAxis, recoil, bowShotAge)
+        if (now - lastArcherShot >= BOW_RELEASE_MS) lastArcherShot = -Infinity
       }
       let reactionAlive = hitReaction?.update(now) ?? false
       let landed = false
@@ -692,13 +766,17 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         trailUniforms.opacity.value = tuning.trailGlow * fade * (1 - dispersion * 0.42)
         trailUniforms.flowTime.value = (now - start) / 1_000
       }
-      return live || reactionAlive || Boolean(svMixer)
+      return live || reactionAlive || Boolean(svMixer) || lastArcherShot > -Infinity
     },
     render(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
       airWave.render(renderer, scene, camera)
     },
     clear() {
       airWave.begin(0)
+      lastArcherShot = -Infinity
+      recoil = 0
+      bowShotAge = Infinity
+      if (archer && currentTuning.useArcher) archer.pose(archerOrigin, archerAxis)
       hitReaction?.reset()
       launchStreaks.clear()
       for (const shot of shots) {
@@ -714,6 +792,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         svMixer.uncacheRoot(svMixer.getRoot())
       }
       if (sv) disposePracticeEnemy(sv)
+      archer?.dispose()
       launchStreaks.dispose()
       airWave.dispose()
       for (const { trail, burst, materials } of shots) {

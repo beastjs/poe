@@ -98,7 +98,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const shockwave = createShockwave()
   const debris = createDebris()
   const sword = createMagicSlash(camera, renderer, () => renderScene())
-  const arrow = createRangedArrow(camera, () => {
+  const arrow = createRangedArrow(camera, renderer, () => {
     if (pausedTime !== null) renderScene()
     else {
       cancelFrame()
