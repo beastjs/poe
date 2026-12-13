@@ -15,6 +15,7 @@ export function isProjectileShape(value: unknown): value is ProjectileShape {
 
 export const DEFAULT_ARROW_TUNING = {
   shape: 'arrow' as ProjectileShape,
+  airShockwave: false,
   projectileColor: '#60efc4',
   trailColor: '#38e6ad',
   trailGap: 0,
@@ -117,6 +118,7 @@ function normalizeArrowTuning(raw: unknown, base = DEFAULT_ARROW_TUNING): ArrowT
   if (!raw || typeof raw !== 'object') return tuning
   const source = raw as Partial<Record<keyof ArrowTuning, unknown>>
   if (isProjectileShape(source.shape)) tuning.shape = source.shape
+  if (typeof source.airShockwave === 'boolean') tuning.airShockwave = source.airShockwave
   for (const key of ['projectileColor', 'trailColor'] as const) {
     const color = source[key]
     if (isHexColor(color)) tuning[key] = color.toLowerCase()
@@ -143,6 +145,7 @@ export function parseArrowBackup(raw: unknown, current: ArrowTuning): ArrowTunin
   for (const key of keys) {
     const value = data[key]
     const valid = key === 'shape' ? isProjectileShape(value) :
+      key === 'airShockwave' ? typeof value === 'boolean' :
       key === 'projectileColor' || key === 'trailColor' ? isHexColor(value) :
       typeof value === 'number' && Number.isFinite(value)
     if (!valid) throw new Error('This backup has an invalid Ranged Arrow setting.')

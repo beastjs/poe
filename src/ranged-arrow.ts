@@ -1,3 +1,4 @@
+import { createProjectileAirWave, AIR_WAVE_EXEMPT_LAYER } from './projectile-air-wave'
 import * as THREE from 'three'
 import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './arrow-tuning'
 import { createSplinterPool } from './hit-splinters'
@@ -57,6 +58,7 @@ function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Ve
 export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => void) {
   const group = new THREE.Group()
   group.visible = false
+  const airWave = createProjectileAirWave()
   const launchStreaks = createSplinterPool('blade')
   group.add(launchStreaks.mesh)
   const shaft = new THREE.CylinderGeometry(0.012, 0.012, SHAFT_LENGTH, 8)
@@ -421,6 +423,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
     })
     const trail = new THREE.Mesh(ribbon, glow)
     trail.frustumCulled = false
+    trail.layers.set(AIR_WAVE_EXEMPT_LAYER)
     const burst = new THREE.Mesh(
       contactRing,
       new THREE.MeshBasicMaterial({
@@ -432,6 +435,8 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       })
     )
     burst.quaternion.copy(camera.quaternion)
+    bolt.traverse((part) => part.layers.set(AIR_WAVE_EXEMPT_LAYER))
+    camera.layers.enable(AIR_WAVE_EXEMPT_LAYER)
     bolt.visible = trail.visible = burst.visible = false
     group.add(bolt, trail, burst)
     return {
@@ -588,6 +593,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       shot.anchor.mesh = undefined
     },
     update(now: number) {
+      airWave.begin(now)
       if (!group.visible) return false
       if (sv && svMixer && svClip) {
         hitReaction?.clearOverlay()
@@ -633,7 +639,9 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
         const head = shot.progress
         if (flying) {
           positionAt(head, tuning.arcHeight, from, to, bolt.position)
-          bolt.quaternion.setFromUnitVectors(up, directionAt(head, tuning.arcHeight, from, to))
+          const heading = directionAt(head, tuning.arcHeight, from, to)
+          bolt.quaternion.setFromUnitVectors(up, heading)
+          if (tuning.airShockwave) airWave.add(bolt.position, heading)
         }
         if (burst.visible) {
           const fade = endAge / hitMs
@@ -686,7 +694,11 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       }
       return live || reactionAlive || Boolean(svMixer)
     },
+    render(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
+      airWave.render(renderer, scene, camera)
+    },
     clear() {
+      airWave.begin(0)
       hitReaction?.reset()
       launchStreaks.clear()
       for (const shot of shots) {
@@ -703,6 +715,7 @@ export function createRangedArrow(camera: THREE.Camera, onTargetReady?: () => vo
       }
       if (sv) disposePracticeEnemy(sv)
       launchStreaks.dispose()
+      airWave.dispose()
       for (const { trail, burst, materials } of shots) {
         trail.geometry.dispose()
         trail.material.dispose()

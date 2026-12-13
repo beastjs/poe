@@ -97,9 +97,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const smoke = createSmoke(camera)
   const shockwave = createShockwave()
   const debris = createDebris()
-  const sword = createMagicSlash(camera, renderer, () => renderer.render(scene, camera))
+  const sword = createMagicSlash(camera, renderer, () => renderScene())
   const arrow = createRangedArrow(camera, () => {
-    if (pausedTime !== null) renderer.render(scene, camera)
+    if (pausedTime !== null) renderScene()
     else {
       cancelFrame()
       draw(performance.now())
@@ -133,6 +133,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     frame = null
   }
 
+  function renderScene() {
+    arrow.render(renderer, scene)
+  }
+
   function draw(wallTime: number) {
     frame = null
     if (pausedTime !== null) return
@@ -159,7 +163,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     }
     const arrowAlive = arrow.update(now)
     if (flash.visible || sparksAlive || smokeAlive || waveAlive || debrisAlive || slashAlive || arrowAlive || arrowAutoFire) frame = requestAnimationFrame(draw)
-    renderer.render(scene, camera)
+    renderScene()
   }
 
   function resize() {
@@ -172,7 +176,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     renderer.setSize(width, height, false)
     camera.aspect = width / height
     camera.updateProjectionMatrix()
-    renderer.render(scene, camera)
+    renderScene()
   }
 
   const observer = new ResizeObserver(resize)
@@ -219,7 +223,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     setArrowTuning(tuning) {
       arrowTuning = tuning
       arrow.setPositions(tuning)
-      if (effect === 'arrow') renderer.render(scene, camera)
+      if (effect === 'arrow') renderScene()
     },
     setArrowAutoFire(enabled) {
       if (!enabled) {
@@ -254,7 +258,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       arrow.setEnabled(next === 'arrow')
       sword.setEnabled(next === 'slash')
       if (next === 'arrow' && pausedTime === null) draw(performance.now())
-      else renderer.render(scene, camera)
+      else renderScene()
     },
     slashTarget,
     setSlashTuning(tuning) {
@@ -265,13 +269,13 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       if (clearChips) sword.clearMetalChips()
       if (clearBlood) sword.clearBlood()
       slashTuning = tuning
-      if (clearMist || clearChips || clearBlood) renderer.render(scene, camera)
+      if (clearMist || clearChips || clearBlood) renderScene()
     },
     setSmokeEnabled(enabled) {
       smokeEnabled = enabled
       if (!enabled) {
         smoke.clear()
-        renderer.render(scene, camera)
+        renderScene()
       }
     },
     setExplosionEnabled(enabled) {
@@ -281,7 +285,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
         debris.clear()
         smoke.clearHeavy()
         smoke.update(pausedTime ?? (performance.now() - timeOffset))
-        renderer.render(scene, camera)
+        renderScene()
       }
     },
     setPaused(paused) {

@@ -25,6 +25,9 @@ section(class="grid gap-3 p-4" aria-label="Ranged Arrow tuning")
     label(class="flex items-center justify-between gap-2 text-sm text-neutral-200")
       span Projectile Color
       input(type="color" value={tuning.projectileColor} onInput={(event) => onChange({ ...tuning, projectileColor: event.currentTarget.value })} class="h-7 w-9 cursor-pointer bg-transparent")
+    label(class="flex cursor-pointer items-center justify-between gap-3 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+      span Air Shockwave
+      input(type="checkbox" checked={tuning.airShockwave} onChange={(event) => onChange({ ...tuning, airShockwave: event.currentTarget.checked })} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
     // p(class="text-xs text-neutral-400") Trail Only hides the projectile body. Shape changes apply to the next shot.
   each group in ARROW_CONTROL_GROUPS key group.label
     section(class="grid min-w-0 gap-1.5 border-t border-neutral-800 pt-2" aria-label={group.label})
