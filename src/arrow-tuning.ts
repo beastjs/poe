@@ -93,7 +93,7 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
     { key: 'trailNoise', label: 'Trail noise', min: 0, max: 100, step: 1, unit: '%' },
     { key: 'trailDispersion', label: 'Smoke dispersion', min: 0, max: 100, step: 1, unit: '%' },
     { key: 'trailGap', label: 'Trail gap', min: 0, max: 1.5, step: 0.01, unit: 'u' },
-    { key: 'trailLength', label: 'Trail length', min: 0, max: 200, step: 1, unit: '%' },
+    { key: 'trailLength', label: 'Trail length', min: 0, max: 400, step: 1, unit: '%' },
     { key: 'trailWidth', label: 'Trail width', min: 0, max: 0.2, step: 0.001, unit: 'u' },
     { key: 'trailGlow', label: 'Trail glow', min: 0, max: 1, step: 0.01, unit: '' },
     { key: 'trailFade', label: 'Trail fade', min: 0, max: 2, step: 0.005, unit: 's' },

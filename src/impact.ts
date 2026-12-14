@@ -32,7 +32,7 @@ export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
 
 export type LabEffect = 'fire' | 'slash' | 'arrow'
 
-export type StageCameraView = 'default' | 'overhead'
+export type StageCameraView = 'default' | 'overhead' | 'diablo'
 
 export interface ImpactScene {
   setCameraView(view: StageCameraView): void
@@ -63,6 +63,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   camera.position.copy(defaultPosition)
   camera.lookAt(defaultFocus)
   const overheadPosition = new THREE.Vector3(4.2, 8.3, 5.4)
+  const diabloPosition = overheadPosition.clone().sub(defaultFocus).multiplyScalar(1.95).add(defaultFocus)
+  const presetPositions: Record<StageCameraView, THREE.Vector3> = {
+    default: defaultPosition, overhead: overheadPosition, diablo: diabloPosition,
+  }
   const startingPose = () => ({ position: defaultPosition.clone(), focus: defaultFocus.clone() })
   const cameraPoses = { fire: startingPose(), slash: startingPose(), arrow: startingPose() }
   const orbit = new OrbitControls(camera)
@@ -274,7 +278,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       draw(wallTime)
     },
     setCameraView(view) {
-      camera.position.copy(view === 'overhead' ? overheadPosition : defaultPosition)
+      camera.position.copy(presetPositions[view])
       orbit.target.copy(defaultFocus)
       orbit.update()
     },

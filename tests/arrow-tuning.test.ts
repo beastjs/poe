@@ -20,3 +20,9 @@ test('older arrow backups keep current particle settings and invalid values are 
   expect(() => parseArrowBackup(backup({ blood: 'true' }), current)).toThrow()
   expect(() => parseArrowBackup(backup({ chipColor: 'not a color' }), current)).toThrow()
 })
+
+test('supports trail lengths up to 400 percent without changing the default', () => {
+  expect(parseArrowBackup(backup({ trailLength: 400 }), DEFAULT_ARROW_TUNING).trailLength).toBe(400)
+  expect(parseArrowBackup(backup({ trailLength: 450 }), DEFAULT_ARROW_TUNING).trailLength).toBe(400)
+  expect(parseArrowBackup(backup({ flightTime: 1 }), DEFAULT_ARROW_TUNING).trailLength).toBe(29)
+})
