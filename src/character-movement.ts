@@ -1,13 +1,22 @@
+import type { CourtyardFlooring } from './courtyard-flooring'
+import { createCourtyardFloor } from './courtyard-floor'
+import { COURTYARD_MS_HEIGHT, createCourtyardArchery } from './courtyard-archery'
+import { createCourtyardTarget } from './courtyard-target'
+import { createMovementSkin, type MovementSkin } from './movement-skin'
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
-import { DEFAULT_WALK_SPEED, normalizeWalkSpeed } from './movement-tuning'
+import { DEFAULT_BOW_RANGE, DEFAULT_WALK_SPEED, normalizeBowRange, normalizeWalkSpeed } from './movement-tuning'
 import msUrl from './lib/models/ms.glb?url'
 
 const MAP_RADIUS = 12
 const EDGE_MARGIN = .42
 
-export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: () => void) {
+export function createCharacterMovement(
+  renderer: THREE.WebGLRenderer,
+  onReady: () => void,
+  launch: (now: number, origin: THREE.Vector3, target: THREE.Vector3) => boolean,
+) {
   const group = new THREE.Group()
   group.visible = false
   const player = new THREE.Group()
@@ -15,23 +24,9 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
   const destination = new THREE.Vector3()
   const displacement = new THREE.Vector3()
 
-  const tile = new THREE.PlaneGeometry(.985, .985)
-  tile.rotateX(-Math.PI / 2)
-  const tilePaint = new THREE.MeshStandardMaterial({ roughness: .95 })
-  const tiles = new THREE.InstancedMesh(tile, tilePaint, MAP_RADIUS ** 2 * 4)
-  const transform = new THREE.Object3D()
-  const tint = new THREE.Color()
-  let i = 0
-  for (let x = -MAP_RADIUS; x < MAP_RADIUS; x++) {
-    for (let z = -MAP_RADIUS; z < MAP_RADIUS; z++) {
-      transform.position.set(x + .5, 0, z + .5)
-      transform.updateMatrix()
-      tiles.setMatrixAt(i, transform.matrix)
-      const mainPath = (x >= -1 && x < 1) || (z >= -1 && z < 1)
-      const variation = ((x * 73 + z * 193) & 15) / 15
-      tiles.setColorAt(i++, tint.set(mainPath ? '#495055' : '#293536').multiplyScalar(.87 + .25 * variation))
-    }
-  }
+  const floor = createCourtyardFloor(MAP_RADIUS * 2, renderer.capabilities.getMaxAnisotropy(), () => {
+    if (group.visible) onReady()
+  })
   const wallGeo = new THREE.BoxGeometry(1, 1, 1)
   const stone = new THREE.MeshStandardMaterial({ color: '#51585a', roughness: .9 })
   const bronze = new THREE.MeshStandardMaterial({ color: '#ab8051', roughness: .5, metalness: .22 })
@@ -70,7 +65,7 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
   const fill = new THREE.HemisphereLight(0xdce6ff, 0x90908a, 2.0)
   const key = new THREE.DirectionalLight(0xffecd5, 2.0)
   key.position.set(-4, 7, 5)
-  group.add(tiles, pin, player, fill, key)
+  group.add(floor.mesh, pin, player, fill, key)
 
   let mixer: THREE.AnimationMixer | undefined
   let walk: THREE.AnimationAction | undefined
@@ -83,6 +78,20 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
   let speed = DEFAULT_WALK_SPEED
   let loading = false
   let disposed = false
+  const skin = createMovementSkin(() => { if (group.visible) onReady() })
+  const target = createCourtyardTarget(() => { if (group.visible) onReady() })
+  const archery = createCourtyardArchery(renderer, material => skin.addMaterial(material), () => {
+    if (group.visible) onReady()
+  }, launch)
+  group.add(target.group, archery.group)
+  let attacking = false
+  let manualMove = false
+  let leftFoot: THREE.Bone | undefined
+  let rightFoot: THREE.Bone | undefined
+  const steps = { left: new THREE.Vector3(), right: new THREE.Vector3(), weight: 0 }
+  let bowRange = DEFAULT_BOW_RANGE
+  const approach = new THREE.Vector3()
+  const aim = new THREE.Vector3()
 
   async function load() {
     if (loading || model || disposed) return
@@ -93,18 +102,24 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
         disposePracticeEnemy(scene)
         return
       }
-      model = fitPracticeEnemy(scene, 1.7)
+      model = fitPracticeEnemy(scene, COURTYARD_MS_HEIGHT)
       player.add(model)
       fallback.visible = false
       const room = new RoomEnvironment()
       const pmrem = new THREE.PMREMGenerator(renderer)
       try {
         studio = pmrem.fromScene(room, .04, .1, 30, { size: 128 })
+        target.setEnvironment(studio.texture)
       } finally {
         room.dispose()
         pmrem.dispose()
       }
       scene.traverse(node => {
+        if (node instanceof THREE.Bone) {
+          const name = node.name.replace(/^mixamorig:?/, '').replace(/_\d+$/, '')
+          if (name === 'LeftFoot') leftFoot = node
+          if (name === 'RightFoot') rightFoot = node
+        }
         if (node instanceof THREE.SkinnedMesh) node.frustumCulled = false
         if (!(node instanceof THREE.Mesh)) return
         for (const material of Array.isArray(node.material) ? node.material : [node.material]) {
@@ -112,6 +127,7 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
             material.envMap = studio?.texture ?? null
             material.envMapIntensity = 1.1
             material.needsUpdate = true
+            skin.addMaterial(material)
           }
         }
       })
@@ -141,39 +157,89 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
     mixer?.update(0)
   }
 
+  function walkTo(point: THREE.Vector3, now: number) {
+    if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return false
+    destination.set(
+      THREE.MathUtils.clamp(point.x, -MAP_RADIUS + EDGE_MARGIN, MAP_RADIUS - EDGE_MARGIN),
+      0,
+      THREE.MathUtils.clamp(point.z, -MAP_RADIUS + EDGE_MARGIN, MAP_RADIUS - EDGE_MARGIN),
+    )
+    target.stopShort(position, destination)
+    if (position.distanceToSquared(destination) < .0025) {
+      if (!moving) return false
+      moving = false
+      pin.visible = false
+      return true
+    }
+    if (!moving) lastTick = now
+    moving = true
+    pin.position.copy(destination).setY(.032)
+    pin.visible = true
+    return true
+  }
+
+  function approachTarget(now: number) {
+    const distance = position.distanceTo(target.group.position)
+    if (distance > bowRange) {
+      approach.copy(position).sub(target.group.position).setLength(bowRange - .045)
+        .add(target.group.position)
+      walkTo(approach, now)
+    } else if (moving) {
+      moving = false
+      pin.visible = false
+    }
+  }
+
   return {
     group,
     position,
+    targetModel: target.getModel,
     setEnabled(enabled: boolean) {
       group.visible = enabled
-      if (enabled) void load()
-      else stop()
+      if (enabled) {
+        void floor.load()
+        void load()
+        void target.load()
+      } else stop()
+    },
+    setFlooring(value: CourtyardFlooring) {
+      floor.select(value)
+      if (group.visible) void floor.load()
+    },
+    setTileBrightness: floor.setBrightness,
+    setLanternRadius: floor.setLanternRadius,
+    setLanternBrightness: floor.setLanternBrightness,
+    setLanternColor: floor.setLanternColor,
+    setSkin(value: MovementSkin) { skin.select(value) },
+    setBowRange(value: number, now: number) {
+      bowRange = normalizeBowRange(value)
+      archery.setRange(bowRange)
+      if (attacking && !manualMove) approachTarget(now)
     },
     setSpeed(value: number) {
       speed = normalizeWalkSpeed(value)
       walk?.setEffectiveTimeScale(speed / DEFAULT_WALK_SPEED)
     },
-    moveTo(point: THREE.Vector3, now: number) {
-      if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return false
-      destination.set(
-        THREE.MathUtils.clamp(point.x, -MAP_RADIUS + EDGE_MARGIN, MAP_RADIUS - EDGE_MARGIN),
-        0,
-        THREE.MathUtils.clamp(point.z, -MAP_RADIUS + EDGE_MARGIN, MAP_RADIUS - EDGE_MARGIN),
-      )
-      if (position.distanceToSquared(destination) < .0025) {
-        if (!moving) return false
-        moving = false
-        pin.visible = false
+    hover(ray?: THREE.Ray, point: THREE.Vector3 | null = null) {
+      const hovered = ray !== undefined && target.hitTest(ray, point)
+      return { hovered, changed: target.setHovered(hovered) }
+    },
+    command(ray: THREE.Ray, point: THREE.Vector3 | null, now: number) {
+      if (target.hitTest(ray, point)) {
+        if (attacking && !manualMove) return true
+        attacking = true
+        manualMove = false
+        archery.prepare()
+        approachTarget(now)
         return true
       }
-      if (!moving) lastTick = now
-      moving = true
-      pin.position.copy(destination).setY(.032)
-      pin.visible = true
+      if (!point) return false
+      manualMove = true
+      walkTo(point, now)
       return true
     },
     update(now: number) {
-      if (!group.visible || (!moving && strideWeight <= 0)) return false
+      if (!group.visible) return false
       const dt = Math.min(.05, Math.max(0, (now - (lastTick ?? now)) / 1000))
       lastTick = now
       if (moving) {
@@ -191,14 +257,31 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
           position.addScaledVector(displacement, step / remaining)
         }
       }
+      floor.setLanternPosition(position.x, position.z)
       strideWeight = THREE.MathUtils.clamp(strideWeight + (moving ? 1 : -1) * dt * 9, 0, 1)
       walk?.setEffectiveWeight(strideWeight)
       idle?.setEffectiveWeight(1 - strideWeight)
       mixer?.update(dt)
       if (!moving && strideWeight === 0) lastTick = undefined
-      return moving || strideWeight > 0
+      const inRange = attacking && Boolean(target.getModel()) && (manualMove || (!moving && strideWeight === 0)) &&
+        position.distanceToSquared(target.group.position) <= bowRange ** 2
+      if (inRange && strideWeight > 0 && leftFoot && rightFoot) {
+        leftFoot.getWorldPosition(steps.left)
+        rightFoot.getWorldPosition(steps.right)
+        steps.weight = strideWeight
+      } else steps.weight = 0
+      const combat = archery.update(
+        now, position, target.group.position, target.aimAt(aim), attacking, inRange,
+        steps.weight > 0 ? steps : undefined,
+      )
+      player.visible = !combat.armed
+      return moving || strideWeight > 0 || combat.active
     },
     reset() {
+      attacking = false
+      manualMove = false
+      archery.clear()
+      player.visible = true
       stop()
       position.set(0, 0, 0)
       player.rotation.y = 0
@@ -207,11 +290,14 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
       disposed = true
       mixer?.stopAllAction()
       if (mixer) mixer.uncacheRoot(mixer.getRoot())
+      skin.dispose()
+      archery.dispose()
+      target.dispose()
       if (model) disposePracticeEnemy(model)
       studio?.dispose()
-      tiles.dispose()
-      for (const geo of [tile, wallGeo, pinGeo, fallbackGeo]) geo.dispose()
-      for (const paint of [tilePaint, stone, bronze, pinPaint, fallbackPaint, groundRing.material]) paint.dispose()
+      floor.dispose()
+      for (const geo of [wallGeo, pinGeo, fallbackGeo]) geo.dispose()
+      for (const paint of [stone, bronze, pinPaint, fallbackPaint, groundRing.material]) paint.dispose()
     },
   }
 }

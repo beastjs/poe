@@ -110,7 +110,7 @@ export function createRangedTargetRaycast(model: THREE.Object3D) {
   const hits: THREE.Intersection[] = []
   let pose = 1
   model.traverse(mesh => {
-    if (!(mesh instanceof THREE.Mesh)) return
+    if (!(mesh instanceof THREE.Mesh) || mesh.userData.ignoreProjectileContact) return
     const { index, morphAttributes, drawRange } = mesh.geometry
     if (
       mesh instanceof THREE.SkinnedMesh && index && !Array.isArray(mesh.material) &&

@@ -1,3 +1,5 @@
+import type { CourtyardFlooring } from './courtyard-flooring'
+import type { MovementSkin } from './movement-skin'
 import { createCharacterMovement } from './character-movement'
 import { DEFAULT_ARROW_TUNING, autoFireDelayMs, type ArrowTuning } from './arrow-tuning'
 import { createRangedArrow } from './ranged-arrow'
@@ -39,6 +41,13 @@ export interface ImpactScene {
   setCameraView(view: StageCameraView): void
   resetMovement(): void
   setWalkSpeed(speed: number): void
+  setBowRange(radius: number): void
+  setCourtyardFlooring(flooring: CourtyardFlooring): void
+  setTileBrightness(brightness: number): void
+  setLanternRadius(radius: number): void
+  setLanternBrightness(brightness: number): void
+  setLanternColor(color: string): void
+  setMovementSkin(skin: MovementSkin): void
   burst(tuning?: ImpactTuning): void
   setEffect(effect: LabEffect): void
   shootArrow(): void
@@ -131,7 +140,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       draw(performance.now())
     }
   })
-  const movement = createCharacterMovement(renderer, () => renderScene())
+  const movement = createCharacterMovement(renderer, () => {
+    if (effect === 'movement' && pausedTime === null && frame === null) draw(performance.now())
+    else renderScene()
+  }, arrow.launchCourtyard)
   scene.add(sword.group, arrow.group, movement.group)
   shockwave.maskGrid(grid)
   smoke.mesh.renderOrder = 1
@@ -140,6 +152,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   scene.add(debris.mesh, shockwave.mesh, smoke.mesh, sparks.points, flash, smoke.glareMesh)
 
   let effect: LabEffect = 'fire'
+  let hoverPoint: { x: number; y: number } | undefined
   let arrowTuning = DEFAULT_ARROW_TUNING
   let arrowAutoFire = false
   let lastAutoShot = -Infinity
@@ -165,7 +178,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   }
 
   orbit.addEventListener('change', () => {
-    if (effect === 'arrow') arrow.cameraChanged(frame === null)
+    if (effect === 'arrow' || effect === 'movement') arrow.cameraChanged(frame === null)
+    if (effect === 'movement') refreshHover()
     if (effect === 'fire') {
       flash.quaternion.copy(camera.quaternion)
       if (frame === null && smokeEnabled) smoke.update(lastFrameTime)
@@ -191,9 +205,12 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     const now = Math.max(lastFrameTime, wallTime - timeOffset)
     lastFrameTime = now
     if (effect === 'movement') {
+      arrow.setCourtyardTarget(movement.targetModel())
       const moving = movement.update(now)
       followPlayer()
-      if (moving) frame = requestAnimationFrame(draw)
+      refreshHover()
+      const projectilesAlive = arrow.update(now)
+      if (moving || projectilesAlive) frame = requestAnimationFrame(draw)
       renderScene()
       return
     }
@@ -286,15 +303,39 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   const moveNdc = new THREE.Vector2()
   const ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0)
   const movePoint = new THREE.Vector3()
-  function moveAt(clientX: number, clientY: number) {
-    if (effect !== 'movement' || pausedTime !== null) return
+  function setMovementRay(clientX: number, clientY: number) {
     const rect = canvas.getBoundingClientRect()
-    if (!rect.width || !rect.height) return
+    if (!rect.width || !rect.height) return false
     camera.updateMatrixWorld()
     moveNdc.set(2 * (clientX - rect.left) / rect.width - 1, 1 - 2 * (clientY - rect.top) / rect.height)
     moveRay.setFromCamera(moveNdc, camera)
+    return true
+  }
+  function refreshHover() {
+    if (!hoverPoint || !setMovementRay(hoverPoint.x, hoverPoint.y)) return false
+    const { hovered, changed } = movement.hover(moveRay.ray, moveRay.ray.intersectPlane(ground, movePoint))
+    canvas.style.cursor = hovered ? 'crosshair' : 'grab'
+    return changed
+  }
+  function trackHover(event: PointerEvent) {
+    if (effect !== 'movement' || event.pointerType === 'touch') return
+    if (event.buttons !== 0) {
+      clearHover()
+      return
+    }
+    hoverPoint = { x: event.clientX, y: event.clientY }
+    if (refreshHover() && frame === null) renderScene()
+  }
+  function clearHover() {
+    if (effect !== 'movement' || !hoverPoint) return
+    hoverPoint = undefined
+    canvas.style.cursor = 'grab'
+    if (movement.hover().changed && frame === null) renderScene()
+  }
+  function moveAt(clientX: number, clientY: number) {
+    if (effect !== 'movement' || pausedTime !== null || !setMovementRay(clientX, clientY)) return
     const now = performance.now()
-    if (moveRay.ray.intersectPlane(ground, movePoint) && movement.moveTo(movePoint, now - timeOffset)) {
+    if (movement.command(moveRay.ray, moveRay.ray.intersectPlane(ground, movePoint), now - timeOffset)) {
       // Render the new marker immediately. The next input replaces the destination, never queues.
       cancelFrame()
       draw(now)
@@ -324,6 +365,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     movePress = undefined
     if (!dragged && event.type === 'pointerup') moveAt(event.clientX, event.clientY)
   }
+  canvas.addEventListener('pointermove', trackHover)
+  canvas.addEventListener('pointerleave', clearHover)
   canvas.addEventListener('mousedown', moveOnMouseDown)
   canvas.addEventListener('pointerdown', startMovePress)
   canvas.addEventListener('pointermove', trackMovePress)
@@ -360,10 +403,37 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     },
     resetMovement() {
       if (effect !== 'movement') return
+      arrow.clear()
       movement.reset()
+      movement.update(lastFrameTime)
       followPlayer()
       cancelFrame()
       renderScene()
+    },
+    setMovementSkin(skin) { movement.setSkin(skin) },
+    setBowRange(radius) {
+      const now = performance.now()
+      movement.setBowRange(radius, pausedTime ?? now - timeOffset)
+      if (effect !== 'movement' || frame !== null) return
+      if (pausedTime === null) draw(now)
+      else renderScene()
+    },
+    setCourtyardFlooring(flooring) { movement.setFlooring(flooring) },
+    setTileBrightness(brightness) {
+      movement.setTileBrightness(brightness)
+      if (effect === 'movement') renderScene()
+    },
+    setLanternRadius(radius) {
+      movement.setLanternRadius(radius)
+      if (effect === 'movement') renderScene()
+    },
+    setLanternBrightness(brightness) {
+      movement.setLanternBrightness(brightness)
+      if (effect === 'movement') renderScene()
+    },
+    setLanternColor(color) {
+      movement.setLanternColor(color)
+      if (effect === 'movement') renderScene()
     },
     setWalkSpeed(speed) {
       movement.setSpeed(speed)
@@ -397,6 +467,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       cameraPoses[effect].focus.copy(orbit.target)
       slashPress = undefined
       movePress = undefined
+      clearHover()
       suppressSlashClick = false
       effect = next
       cancelFrame()
@@ -408,9 +479,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       debris.clear()
       arrowAutoFire = false
       arrow.clear()
-      arrow.setEnabled(next === 'arrow')
-      sword.setEnabled(next === 'slash')
       const walking = next === 'movement'
+      arrow.setEnabled(next === 'arrow' || walking, walking)
+      sword.setEnabled(next === 'slash')
       movement.setEnabled(walking)
       floor.visible = grid.visible = !walking
       // In movement mode, keep the orbit pivot on MS rather than panning it off her.
@@ -419,7 +490,7 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       camera.position.copy(cameraPoses[next].position)
       orbit.target.copy(cameraPoses[next].focus)
       orbit.update()
-      if (next === 'arrow' && pausedTime === null) draw(performance.now())
+      if ((next === 'arrow' || walking) && pausedTime === null) draw(performance.now())
       else renderScene()
     },
     slashTarget,
@@ -473,6 +544,8 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       canvas.removeEventListener('pointerup', endPress)
       canvas.removeEventListener('pointercancel', endPress)
       canvas.removeEventListener('click', hitTarget)
+      canvas.removeEventListener('pointermove', trackHover)
+      canvas.removeEventListener('pointerleave', clearHover)
       canvas.removeEventListener('mousedown', moveOnMouseDown)
       canvas.removeEventListener('pointerdown', startMovePress)
       canvas.removeEventListener('pointermove', trackMovePress)

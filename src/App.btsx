@@ -1,5 +1,7 @@
+import { readCourtyardFlooring, saveCourtyardFlooring } from './courtyard-flooring'
+import { hasPaintedSkin, type MovementSkin } from './movement-skin'
 import ScrubField from './components/ui/scrubfield.btsx'
-import { DEFAULT_WALK_SPEED, MIN_WALK_SPEED, MAX_WALK_SPEED, readWalkSpeed, saveWalkSpeed } from './movement-tuning'
+import { DEFAULT_BOW_RANGE, MIN_BOW_RANGE, MAX_BOW_RANGE, readBowRange, saveBowRange, DEFAULT_WALK_SPEED, MIN_WALK_SPEED, MAX_WALK_SPEED, readWalkSpeed, saveWalkSpeed, DEFAULT_TILE_BRIGHTNESS, MIN_TILE_BRIGHTNESS, MAX_TILE_BRIGHTNESS, readTileBrightness, saveTileBrightness, DEFAULT_LANTERN_RADIUS, MIN_LANTERN_RADIUS, MAX_LANTERN_RADIUS, readLanternRadius, saveLanternRadius, DEFAULT_LANTERN_BRIGHTNESS, MIN_LANTERN_BRIGHTNESS, MAX_LANTERN_BRIGHTNESS, readLanternBrightness, saveLanternBrightness, readLanternColor, saveLanternColor } from './movement-tuning'
 import { ARROW_BACKUP_FORMAT, DEFAULT_ARROW_TUNING, parseArrowBackup, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
 import ArrowTuningPanel from './components/lab/ArrowTuningPanel.btsx'
 import { DEFAULT_SLASH_TUNING, SLASH_BACKUP_FORMAT, parseSlashBackup, persistSlashTuning, readSlashTuning, type SlashTuning } from './slash-tuning'
@@ -21,6 +23,48 @@ setup
   const impact = useRef<ImpactScene | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [paused, setPaused] = useState(false);
+  const [skin, setSkin] = useState<MovementSkin>('nebula');
+  const changeSkin = (value: string) => {
+    const next = value === 'charcoal' || (value === 'painted' && hasPaintedSkin) ? value : 'nebula';
+    impact.current?.setMovementSkin(next);
+    setSkin(next);
+  };
+  const [flooring, setFlooring] = useState(readCourtyardFlooring);
+  const changeFlooring = (value: string) => {
+    const next = saveCourtyardFlooring(value);
+    impact.current?.setCourtyardFlooring(next);
+    setFlooring(next);
+  };
+  const [lanternColor, setLanternColor] = useState(readLanternColor);
+  const changeLanternColor = (value: string) => {
+    const color = saveLanternColor(value);
+    impact.current?.setLanternColor(color);
+    setLanternColor(color);
+  };
+  const [lanternBrightness, setLanternBrightness] = useState(readLanternBrightness);
+  const changeLanternBrightness = (value: number) => {
+    const brightness = saveLanternBrightness(value);
+    impact.current?.setLanternBrightness(brightness);
+    setLanternBrightness(brightness);
+  };
+  const [lanternRadius, setLanternRadius] = useState(readLanternRadius);
+  const changeLanternRadius = (value: number) => {
+    const radius = saveLanternRadius(value);
+    impact.current?.setLanternRadius(radius);
+    setLanternRadius(radius);
+  };
+  const [tileBrightness, setTileBrightness] = useState(readTileBrightness);
+  const changeTileBrightness = (value: number) => {
+    const brightness = saveTileBrightness(value);
+    impact.current?.setTileBrightness(brightness);
+    setTileBrightness(brightness);
+  };
+  const [bowRange, setBowRange] = useState(readBowRange);
+  const changeBowRange = (value: number) => {
+    const range = saveBowRange(value);
+    impact.current?.setBowRange(range);
+    setBowRange(range);
+  };
   const [walkSpeed, setWalkSpeed] = useState(readWalkSpeed);
   const changeWalkSpeed = (value: number) => {
     const speed = saveWalkSpeed(value);
@@ -89,6 +133,12 @@ setup
     scene?.setSlashTuning(slashTuning);
     scene?.setArrowTuning(arrowTuning);
     scene?.setWalkSpeed(walkSpeed);
+    scene?.setBowRange(bowRange);
+    scene?.setCourtyardFlooring(flooring);
+    scene?.setTileBrightness(tileBrightness);
+    scene?.setLanternRadius(lanternRadius);
+    scene?.setLanternBrightness(lanternBrightness);
+    scene?.setLanternColor(lanternColor);
     setStatus(scene ? 'ready' : 'unavailable');
     return () => {
       scene?.dispose();
@@ -145,8 +195,30 @@ main.impact-workspace
       section(class="grid gap-2 p-4" aria-label="Character Movement")
         h2(class="font-semibold") Character Movement
         ScrubField(label="Walk Speed" value={walkSpeed} defaultValue={DEFAULT_WALK_SPEED} min={MIN_WALK_SPEED} max={MAX_WALK_SPEED} step={0.05} suffix="u/s" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeWalkSpeed})
+        ScrubField(label="Bow Range" value={bowRange} defaultValue={DEFAULT_BOW_RANGE} min={MIN_BOW_RANGE} max={MAX_BOW_RANGE} step={0.05} suffix="u" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeBowRange})
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+          span Flooring
+          select(value={flooring} onChange={(event) => changeFlooring(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+            option(value="khufu") Khufu
+            option(value="mud") Mud
+            option(value="ground") Ground
+            option(value="cobblestone") Cobblestone
+        ScrubField(label="Tile Brightness" value={tileBrightness} defaultValue={DEFAULT_TILE_BRIGHTNESS} min={MIN_TILE_BRIGHTNESS} max={MAX_TILE_BRIGHTNESS} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeTileBrightness})
+        ScrubField(label="Lantern Radius" value={lanternRadius} defaultValue={DEFAULT_LANTERN_RADIUS} min={MIN_LANTERN_RADIUS} max={MAX_LANTERN_RADIUS} step={0.1} suffix="u" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeLanternRadius})
+        ScrubField(label="Lantern Brightness" value={lanternBrightness} defaultValue={DEFAULT_LANTERN_BRIGHTNESS} min={MIN_LANTERN_BRIGHTNESS} max={MAX_LANTERN_BRIGHTNESS} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeLanternBrightness})
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-sm text-neutral-200")
+          span Lantern Color
+          input(type="color" value={lanternColor} onInput={(event) => changeLanternColor(event.currentTarget.value)} class="h-7 w-9 cursor-pointer bg-transparent")
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+          span MS Skin
+          select(value={skin} onChange={(event) => changeSkin(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+            option(value="nebula") Nebula
+            option(value="charcoal") Matte Charcoal
+            if hasPaintedSkin
+              option(value="painted") Blender Paint Test
         p(class="text-sm text-neutral-300") Right-click a spot inside the courtyard to walk there. On touch screens, tap the ground.
         p(class="text-xs text-neutral-400") Drag to orbit or scroll to zoom. The camera stays centered on MS.
+        p(class="text-xs text-neutral-400") Right-click SV to attack. Courtyard shots use your saved Ranged Arrow effects. Move within Bow Range to keep firing. Out of range, firing pauses until you return.
     else
       if effect === 'arrow'
         div(class="contents")

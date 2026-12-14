@@ -28,3 +28,146 @@ export function saveWalkSpeed(value: number) {
   }
   return speed
 }
+
+export const MIN_BOW_RANGE = 1.25
+export const DEFAULT_BOW_RANGE = 4
+export const MAX_BOW_RANGE = 12
+
+const BOW_RANGE_STORAGE_KEY = 'poe.character-movement.bow-range.v1'
+
+export function normalizeBowRange(value: number) {
+  return Number.isFinite(value)
+    ? Math.max(MIN_BOW_RANGE, Math.min(MAX_BOW_RANGE, value))
+    : DEFAULT_BOW_RANGE
+}
+
+export function readBowRange() {
+  try {
+    const value = localStorage.getItem(BOW_RANGE_STORAGE_KEY)
+    return value === null ? DEFAULT_BOW_RANGE : normalizeBowRange(Number(value))
+  } catch {
+    return DEFAULT_BOW_RANGE
+  }
+}
+
+export function saveBowRange(value: number) {
+  const range = normalizeBowRange(value)
+  try {
+    localStorage.setItem(BOW_RANGE_STORAGE_KEY, String(range))
+  } catch {
+    // Live tuning stays available if browser storage is blocked.
+  }
+  return range
+}
+
+export const MIN_TILE_BRIGHTNESS = 10
+export const DEFAULT_TILE_BRIGHTNESS = 100
+export const MAX_TILE_BRIGHTNESS = 150
+
+const TILE_BRIGHTNESS_STORAGE_KEY = 'poe.character-movement.tile-brightness.v1'
+
+export function normalizeTileBrightness(value: number) {
+  return Number.isFinite(value)
+    ? Math.max(MIN_TILE_BRIGHTNESS, Math.min(MAX_TILE_BRIGHTNESS, value))
+    : DEFAULT_TILE_BRIGHTNESS
+}
+
+export function readTileBrightness() {
+  try {
+    const value = localStorage.getItem(TILE_BRIGHTNESS_STORAGE_KEY)
+    return value === null ? DEFAULT_TILE_BRIGHTNESS : normalizeTileBrightness(Number(value))
+  } catch {
+    return DEFAULT_TILE_BRIGHTNESS
+  }
+}
+
+export function saveTileBrightness(value: number) {
+  const brightness = normalizeTileBrightness(value)
+  try {
+    localStorage.setItem(TILE_BRIGHTNESS_STORAGE_KEY, String(brightness))
+  } catch {
+    // Live tuning stays available if browser storage is blocked.
+  }
+  return brightness
+}
+
+export const MIN_LANTERN_RADIUS = 0
+export const DEFAULT_LANTERN_RADIUS = 3.2
+export const MAX_LANTERN_RADIUS = 8
+
+const LANTERN_RADIUS_STORAGE_KEY = 'poe.character-movement.lantern-radius.v1'
+
+export function normalizeLanternRadius(value: number) {
+  return Number.isFinite(value)
+    ? Math.max(MIN_LANTERN_RADIUS, Math.min(MAX_LANTERN_RADIUS, value))
+    : DEFAULT_LANTERN_RADIUS
+}
+
+export function readLanternRadius() {
+  try {
+    const value = localStorage.getItem(LANTERN_RADIUS_STORAGE_KEY)
+    return value === null ? DEFAULT_LANTERN_RADIUS : normalizeLanternRadius(Number(value))
+  } catch {
+    return DEFAULT_LANTERN_RADIUS
+  }
+}
+
+export function saveLanternRadius(value: number) {
+  const radius = normalizeLanternRadius(value)
+  try {
+    localStorage.setItem(LANTERN_RADIUS_STORAGE_KEY, String(radius))
+  } catch {
+    // Live tuning stays available if browser storage is blocked.
+  }
+  return radius
+}
+
+export const MIN_LANTERN_BRIGHTNESS = 0
+export const DEFAULT_LANTERN_BRIGHTNESS = 100
+export const MAX_LANTERN_BRIGHTNESS = 200
+
+const LANTERN_BRIGHTNESS_STORAGE_KEY = 'poe.character-movement.lantern-brightness.v1'
+
+export function normalizeLanternBrightness(value: number) {
+  return Number.isFinite(value)
+    ? Math.max(MIN_LANTERN_BRIGHTNESS, Math.min(MAX_LANTERN_BRIGHTNESS, value))
+    : DEFAULT_LANTERN_BRIGHTNESS
+}
+
+export function readLanternBrightness() {
+  try {
+    const value = localStorage.getItem(LANTERN_BRIGHTNESS_STORAGE_KEY)
+    return value === null ? DEFAULT_LANTERN_BRIGHTNESS : normalizeLanternBrightness(Number(value))
+  } catch {
+    return DEFAULT_LANTERN_BRIGHTNESS
+  }
+}
+
+export function saveLanternBrightness(value: number) {
+  const brightness = normalizeLanternBrightness(value)
+  try {
+    localStorage.setItem(LANTERN_BRIGHTNESS_STORAGE_KEY, String(brightness))
+  } catch {
+    // Live tuning stays available if browser storage is blocked.
+  }
+  return brightness
+}
+
+export const DEFAULT_LANTERN_COLOR = '#ffd59d'
+const LANTERN_COLOR_STORAGE_KEY = 'poe.character-movement.lantern-color.v1'
+
+export function normalizeLanternColor(value: string | null) {
+  return value && /^#[0-9a-fA-F]{6}$/.test(value) ? value.toLowerCase() : DEFAULT_LANTERN_COLOR
+}
+
+export function readLanternColor() {
+  try { return normalizeLanternColor(localStorage.getItem(LANTERN_COLOR_STORAGE_KEY)) }
+  catch { return DEFAULT_LANTERN_COLOR }
+}
+
+export function saveLanternColor(value: string) {
+  const color = normalizeLanternColor(value)
+  try { localStorage.setItem(LANTERN_COLOR_STORAGE_KEY, color) }
+  catch { /* Keep live tuning available if browser storage is blocked. */ }
+  return color
+}

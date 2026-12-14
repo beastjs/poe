@@ -160,9 +160,14 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   const fill = new THREE.HemisphereLight(0xe8f8ff, 0x65818a, 1.8)
   const key = new THREE.DirectionalLight(0xf4fbff, 2.2)
   key.position.set(2, 3, 5)
-  group.add(launcher, board, fill, key)
+  const lab = new THREE.Group()
+  lab.add(launcher, board, fill, key)
+  group.add(lab)
 
   let sv: THREE.Group | undefined
+  let courtyard = false
+  let courtyardTarget: THREE.Group | undefined
+  let courtyardReaction: ReturnType<typeof createRangedHitReaction>
   let hitReaction: ReturnType<typeof createRangedHitReaction>
   let svMixer: THREE.AnimationMixer | undefined
   let svClip: THREE.AnimationClip | undefined
@@ -196,19 +201,21 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       archer = model
       group.add(model.frame)
       setPositions(currentTuning)
-      if (group.visible) onTargetReady?.()
+      if (lab.visible && group.visible) onTargetReady?.()
     }).catch(error => {
       archerUnavailable = true
       console.warn('Could not load MS and the Alliance Bow; using the tube.', error)
     }).finally(() => { loadingArcher = false })
   }
-  const targetBounds = new THREE.Box3()
-  let targetRaycast = createRangedTargetRaycast(hull)
+  const labBounds = new THREE.Box3()
+  const courtyardBounds = new THREE.Box3()
+  let labRaycast = createRangedTargetRaycast(hull)
+  let courtyardRaycast: ReturnType<typeof createRangedTargetRaycast> | undefined
 
   function updateTargetTransform() {
     board.updateMatrixWorld(true)
-    targetBounds.setFromObject(sv ?? hull)
-    targetRaycast.invalidate()
+    labBounds.setFromObject(sv ?? hull)
+    labRaycast.invalidate()
   }
 
   function loadSV() {
@@ -239,11 +246,11 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
           if (node.boundingBox)
             node.boundingBox.expandByScalar(node.boundingSphere ? node.boundingSphere.radius * 0.19 : 0)
         })
-        targetRaycast = createRangedTargetRaycast(sv)
+        labRaycast = createRangedTargetRaycast(sv)
         fallback.visible = false
-        hitMarks.clear()
+        if (!courtyard) hitMarks.clear()
         updateTargetTransform()
-        if (group.visible) onTargetReady?.()
+        if (lab.visible && group.visible) onTargetReady?.()
       })
       .catch((error) => {
         console.warn('Could not load SV; using the practice block.', error)
@@ -266,7 +273,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       recoil = 0
       bowShotAge = Infinity
     }
-    if (group.visible && tuning.useArcher) loadArcher()
+    if (group.visible && !courtyard && tuning.useArcher) loadArcher()
     launcher.position.set(tuning.launchX, tuning.launchY, tuning.launchZ)
     board.position.set(tuning.targetX, tuning.targetY, tuning.targetZ)
     board.rotation.y = THREE.MathUtils.degToRad(tuning.targetRotation)
@@ -315,6 +322,9 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     flash?: THREE.Vector3,
     anchor?: TrailAnchor
   ) {
+    const targetRaycast = courtyard ? courtyardRaycast : labRaycast
+    if (!targetRaycast) return
+    const targetBounds = courtyard ? courtyardBounds : labBounds
     const subdivisions = Math.ceil((end - start) * 32)
     positionAt(start, height, from, to, prev)
     for (let i = 1; i <= subdivisions; i++) {
@@ -733,13 +743,45 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
 
   return {
     group,
-    setEnabled(enabled: boolean) {
+    setEnabled(enabled: boolean, useCourtyard = false) {
+      courtyard = enabled && useCourtyard
       group.visible = enabled
-      if (enabled) {
+      lab.visible = enabled && !courtyard
+      if (lab.visible) {
         loadSV()
         if (currentTuning.useArcher) loadArcher()
+      } else animationStartedAt = undefined
+    },
+    setCourtyardTarget(target: THREE.Group | undefined) {
+      if (target === courtyardTarget) return
+      courtyardReaction?.reset()
+      courtyardTarget = target
+      courtyardBounds.makeEmpty()
+      if (target) {
+        target.updateWorldMatrix(true, false)
+        target.updateMatrixWorld(true)
+        target.traverse(node => {
+          if (!(node instanceof THREE.SkinnedMesh) || node.userData.ignoreProjectileContact) return
+          node.computeBoundingSphere()
+          if (node.boundingSphere) node.boundingSphere.radius *= 1.3
+          node.computeBoundingBox()
+          node.boundingBox?.expandByScalar(.25 / Math.max(node.getWorldScale(new THREE.Vector3()).x, 1e-6))
+        })
+        courtyardBounds.setFromObject(target, true).expandByScalar(.25)
+        courtyardRaycast = createRangedTargetRaycast(target)
+        courtyardReaction = createRangedHitReaction(target)
+      } else {
+        courtyardRaycast = undefined
+        courtyardReaction = undefined
       }
-      else animationStartedAt = undefined
+    },
+    launchCourtyard(now: number, from: THREE.Vector3, to: THREE.Vector3) {
+      if (!courtyard || !courtyardRaycast) return false
+      return fire(now, {
+        ...currentTuning,
+        launchX: from.x, launchY: from.y, launchZ: from.z,
+        targetX: to.x, targetY: to.y, targetZ: to.z,
+      })
     },
     setPositions,
     launch(now: number, tuning = DEFAULT_ARROW_TUNING) {
@@ -767,20 +809,22 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       visualTime = now
       airWave.begin(now)
       if (!group.visible) return false
-      if (sv && svMixer && svClip) {
+      if (!courtyard && sv && svMixer && svClip) {
         hitReaction?.clearOverlay()
         animationStartedAt ??= now
         svMixer.setTime(((now - animationStartedAt) / 1_000) % svClip.duration)
         sv.updateMatrixWorld(true)
       }
-      if (archer && currentTuning.useArcher && (lastArcherShot > -Infinity || recoil > 0)) {
+      if (!courtyard && archer && currentTuning.useArcher && (lastArcherShot > -Infinity || recoil > 0)) {
         recoil = archerRecoilAt(now)
         bowShotAge = Math.max(0, now - lastArcherShot)
         archer.pose(archerOrigin, archerAxis, recoil, bowShotAge)
         if (now - lastArcherShot >= BOW_RELEASE_MS) lastArcherShot = -Infinity
       }
-      let reactionAlive = hitReaction?.update(now) ?? false
-      targetRaycast.invalidate()
+      const reaction = courtyard ? courtyardReaction : hitReaction
+      const targetRaycast = courtyard ? courtyardRaycast : labRaycast
+      let reactionAlive = reaction?.update(now) ?? false
+      targetRaycast?.invalidate()
       let landed = false
       let live = launchStreaks.update(now)
       for (const shot of shots) {
@@ -797,8 +841,8 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
             if (contact !== undefined) {
               const heading = directionAt(contact, tuning.arcHeight, from, to)
               hitMarks.add(shot.anchor, hitNormal, now, currentTuning.hitMarkSize, currentTuning.hitMarkLife)
-              if (hitReaction) {
-                hitReaction.trigger(shot.endedAt, contactPoint, heading)
+              if (reaction) {
+                reaction.trigger(shot.endedAt, contactPoint, heading)
                 landed = true
               }
               if (currentTuning.metalChips || currentTuning.blood) {
@@ -815,8 +859,8 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
 
       }
       if (landed) {
-        reactionAlive = hitReaction?.update(now) ?? false
-        targetRaycast.invalidate()
+        reactionAlive = reaction?.update(now) ?? false
+        targetRaycast?.invalidate()
       }
       for (const shot of shots) {
         const { bolt, burst, trail, start, tuning, from, to } = shot
@@ -850,7 +894,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       const bloodAlive = hitBlood.update(now)
       const splatsAlive = bloodSplats.update(now)
       const marksAlive = hitMarks.update(now)
-      return live || reactionAlive || chipsAlive || bloodAlive || splatsAlive || marksAlive || Boolean(svMixer) || lastArcherShot > -Infinity
+      return live || reactionAlive || chipsAlive || bloodAlive || splatsAlive || marksAlive || (!courtyard && (Boolean(svMixer) || lastArcherShot > -Infinity))
     },
     render(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
       airWave.render(renderer, scene, camera)
@@ -862,7 +906,9 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       bowShotAge = Infinity
       if (archer && currentTuning.useArcher) archer.pose(archerOrigin, archerAxis)
       hitReaction?.reset()
-      targetRaycast.invalidate()
+      labRaycast.invalidate()
+      courtyardReaction?.reset()
+      courtyardRaycast?.invalidate()
       launchStreaks.clear()
       hitChips.clear()
       hitBlood.clear()

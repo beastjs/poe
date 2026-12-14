@@ -7,7 +7,13 @@ import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './pra
 export const BOW_RELEASE_MS = 450
 const BOW_BLEND_IN_MS = 40
 
-export async function loadRangedArcher(renderer: THREE.WebGLRenderer) {
+export type ArcherSteps = {
+  left: THREE.Vector3
+  right: THREE.Vector3
+  weight: number
+}
+
+export async function loadRangedArcher(renderer: THREE.WebGLRenderer, height = 1.56) {
   const assets = await Promise.allSettled([loadPracticeModel(msUrl), loadPracticeModel(bowUrl)])
   if (assets[0].status !== 'fulfilled' || assets[1].status !== 'fulfilled') {
     for (const asset of assets) if (asset.status === 'fulfilled') disposePracticeEnemy(asset.value.scene)
@@ -31,7 +37,7 @@ export async function loadRangedArcher(renderer: THREE.WebGLRenderer) {
 
   const frame = new THREE.Group()
   frame.name = 'Ranged Archer'
-  const body = fitPracticeEnemy(ms.scene, 1.56)
+  const body = fitPracticeEnemy(ms.scene, height)
   body.name = 'MS Archer'
   const prop = new THREE.Group()
   prop.name = 'Alliance Bow'
@@ -87,7 +93,8 @@ export async function loadRangedArcher(renderer: THREE.WebGLRenderer) {
 
   return {
     frame,
-    pose(origin: THREE.Vector3, heading: THREE.Vector3, recoil = 0, shotAge = Infinity) {
+    body,
+    pose(origin: THREE.Vector3, heading: THREE.Vector3, recoil = 0, shotAge = Infinity, steps?: ArcherSteps) {
       flat.set(heading.x, 0, heading.z)
       if (flat.lengthSq() < 1e-6) flat.set(1, 0, 0)
       flat.normalize()
@@ -126,7 +133,7 @@ export async function loadRangedArcher(renderer: THREE.WebGLRenderer) {
         lastBowAge = age
       }
       frame.updateMatrixWorld(true)
-      stance?.(flat, side)
+      stance?.(flat, side, steps)
       if (spine?.parent && spineRest) {
         // Shift the upper body and the prop together so neither grip slips.
         spine.position.copy(spineRest)
@@ -173,13 +180,14 @@ function createStance(body: THREE.Group, bones: Map<string, THREE.Bone>) {
     return { rest, rotation, solve: createLimb(upper, knee, ankle), target: new THREE.Vector3(), pole: new THREE.Vector3(), yaw: new THREE.Quaternion() }
   }
 
-  return (forward: THREE.Vector3, side: THREE.Vector3) => {
+  return (forward: THREE.Vector3, side: THREE.Vector3, steps?: ArcherSteps) => {
     // Keep the previous pose's fully planted step-back, including its weight shift.
     hips.position.copy(hipRest)
     hips.getWorldPosition(hipsWorld)
-    hipsWorld.addScaledVector(forward, -.075)
-      .addScaledVector(side, .045)
-    hipsWorld.y -= .078
+    const planted = 1 - (steps?.weight ?? 0)
+    hipsWorld.addScaledVector(forward, -.075 * planted)
+      .addScaledVector(side, .045 * planted)
+    hipsWorld.y -= .078 * planted
     hips.position.copy(hipParent.worldToLocal(hipsWorld))
     hips.updateWorldMatrix(false, true)
 
@@ -188,6 +196,7 @@ function createStance(body: THREE.Group, bones: Map<string, THREE.Bone>) {
       body.localToWorld(leg.target.copy(leg.rest))
       leg.target.addScaledVector(forward, -.26 * step)
         .addScaledVector(side, .14 * step)
+      if (steps) leg.target.lerp(step ? steps.right : steps.left, steps.weight)
       leg.pole.copy(leg.target).addScaledVector(forward, .55).addScaledVector(side, step ? .12 : -.08)
       leg.pole.y += .46
       leg.yaw.copy(bodyYaw).multiply(leg.rotation)
