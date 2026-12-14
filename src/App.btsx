@@ -12,7 +12,7 @@ import FireTuningPanel from './components/lab/FireTuningPanel.btsx'
 import SlashTuningPanel from './components/lab/SlashTuningPanel.btsx'
 
 module
-  const effectParser = parseAsStringLiteral(['fire', 'slash', 'arrow'] as const).withDefault('fire').withOptions({ history: 'push' });
+  const effectParser = parseAsStringLiteral(['fire', 'slash', 'arrow', 'movement'] as const).withDefault('fire').withOptions({ history: 'push' });
 
 setup
   const canvas = useRef<HTMLCanvasElement | null>(null);
@@ -130,16 +130,22 @@ setup
   };
 
 main.impact-workspace
-  EffectStage(setCameraView={(view) => impact.current?.setCameraView(view)} canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
+  EffectStage(resetMovement={() => impact.current?.resetMovement()} setCameraView={(view) => impact.current?.setCameraView(view)} canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
   aside.impact-sidebar(ref={sidebar} aria-label="Effect controls" tabindex="0")
-    if effect === 'arrow'
-      div(class="contents")
-        TuningBackup(effect="arrow" format={ARROW_BACKUP_FORMAT} tuning={arrowTuning} onApply={restoreBackup})
-        ArrowTuningPanel(tuning={arrowTuning} revision={arrowRevision} onChange={saveArrowTuning} onReset={resetArrowTuning})
+    if effect === 'movement'
+      section(class="grid gap-2 p-4" aria-label="Character Movement")
+        h2(class="font-semibold") Character Movement
+        p(class="text-sm text-neutral-300") Right-click a spot inside the courtyard to walk there. On touch screens, tap the ground.
+        p(class="text-xs text-neutral-400") Drag to orbit or scroll to zoom. The camera stays centered on MS.
     else
-      div(class="contents")
-        TuningBackup(effect={slashTargets ? 'slash' : explosionEnabled ? 'explosion' : 'impact'} format={slashTargets ? SLASH_BACKUP_FORMAT : TUNING_BACKUP_FORMAT} tuning={slashTargets ? slashTuning : currentTuning} onApply={restoreBackup})
-        if slashTargets
-          SlashTuningPanel(slashTuning={slashTuning} slashRevision={slashRevision} saveSlashTuning={saveSlashTuning} resetSlashTuning={resetSlashTuning})
-        else
-          FireTuningPanel(activeTab={activeTab} selectTab={selectTab} currentTuning={currentTuning} resetRevision={resetRevision} resetTuning={resetTuning} resetExplosion={resetExplosion} setField={setField})
+      if effect === 'arrow'
+        div(class="contents")
+          TuningBackup(effect="arrow" format={ARROW_BACKUP_FORMAT} tuning={arrowTuning} onApply={restoreBackup})
+          ArrowTuningPanel(tuning={arrowTuning} revision={arrowRevision} onChange={saveArrowTuning} onReset={resetArrowTuning})
+      else
+        div(class="contents")
+          TuningBackup(effect={slashTargets ? 'slash' : explosionEnabled ? 'explosion' : 'impact'} format={slashTargets ? SLASH_BACKUP_FORMAT : TUNING_BACKUP_FORMAT} tuning={slashTargets ? slashTuning : currentTuning} onApply={restoreBackup})
+          if slashTargets
+            SlashTuningPanel(slashTuning={slashTuning} slashRevision={slashRevision} saveSlashTuning={saveSlashTuning} resetSlashTuning={resetSlashTuning})
+          else
+            FireTuningPanel(activeTab={activeTab} selectTab={selectTab} currentTuning={currentTuning} resetRevision={resetRevision} resetTuning={resetTuning} resetExplosion={resetExplosion} setField={setField})
