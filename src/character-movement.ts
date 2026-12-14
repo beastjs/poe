@@ -1,11 +1,11 @@
 import * as THREE from 'three'
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
+import { DEFAULT_WALK_SPEED, normalizeWalkSpeed } from './movement-tuning'
 import msUrl from './lib/models/ms.glb?url'
 
 const MAP_RADIUS = 12
 const EDGE_MARGIN = .42
-const WALK_SPEED = 2.45
 
 export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: () => void) {
   const group = new THREE.Group()
@@ -80,6 +80,7 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
   let moving = false
   let lastTick: number | undefined
   let strideWeight = 0
+  let speed = DEFAULT_WALK_SPEED
   let loading = false
   let disposed = false
 
@@ -117,7 +118,7 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
       const clip = animations.find(animation => animation.name === 'walking')
       if (clip) {
         mixer = new THREE.AnimationMixer(scene)
-        walk = mixer.clipAction(clip).setEffectiveWeight(0).play()
+        walk = mixer.clipAction(clip).setEffectiveWeight(0).setEffectiveTimeScale(speed / DEFAULT_WALK_SPEED).play()
         const plant = new THREE.AnimationClip('Rest', .1, clip.tracks.map(track => track.clone().trim(0, 0)))
         idle = mixer.clipAction(plant).play()
         mixer.update(0)
@@ -148,6 +149,10 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
       if (enabled) void load()
       else stop()
     },
+    setSpeed(value: number) {
+      speed = normalizeWalkSpeed(value)
+      walk?.setEffectiveTimeScale(speed / DEFAULT_WALK_SPEED)
+    },
     moveTo(point: THREE.Vector3, now: number) {
       if (!Number.isFinite(point.x) || !Number.isFinite(point.z)) return false
       destination.set(
@@ -177,7 +182,7 @@ export function createCharacterMovement(renderer: THREE.WebGLRenderer, onReady: 
         const targetAngle = Math.atan2(displacement.x, displacement.z)
         const turn = Math.atan2(Math.sin(targetAngle - player.rotation.y), Math.cos(targetAngle - player.rotation.y))
         player.rotation.y += THREE.MathUtils.clamp(turn, -dt * 15, dt * 15)
-        const step = WALK_SPEED * dt
+        const step = speed * dt
         if (remaining <= step) {
           position.copy(destination)
           moving = false

@@ -38,6 +38,7 @@ export type StageCameraView = 'default' | 'overhead' | 'diablo'
 export interface ImpactScene {
   setCameraView(view: StageCameraView): void
   resetMovement(): void
+  setWalkSpeed(speed: number): void
   burst(tuning?: ImpactTuning): void
   setEffect(effect: LabEffect): void
   shootArrow(): void
@@ -363,6 +364,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       followPlayer()
       cancelFrame()
       renderScene()
+    },
+    setWalkSpeed(speed) {
+      movement.setSpeed(speed)
     },
     setArrowTuning(tuning) {
       arrowTuning = tuning

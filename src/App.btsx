@@ -1,3 +1,5 @@
+import ScrubField from './components/ui/scrubfield.btsx'
+import { DEFAULT_WALK_SPEED, MIN_WALK_SPEED, MAX_WALK_SPEED, readWalkSpeed, saveWalkSpeed } from './movement-tuning'
 import { ARROW_BACKUP_FORMAT, DEFAULT_ARROW_TUNING, parseArrowBackup, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
 import ArrowTuningPanel from './components/lab/ArrowTuningPanel.btsx'
 import { DEFAULT_SLASH_TUNING, SLASH_BACKUP_FORMAT, parseSlashBackup, persistSlashTuning, readSlashTuning, type SlashTuning } from './slash-tuning'
@@ -19,6 +21,12 @@ setup
   const impact = useRef<ImpactScene | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [paused, setPaused] = useState(false);
+  const [walkSpeed, setWalkSpeed] = useState(readWalkSpeed);
+  const changeWalkSpeed = (value: number) => {
+    const speed = saveWalkSpeed(value);
+    impact.current?.setWalkSpeed(speed);
+    setWalkSpeed(speed);
+  };
   const [effect, setEffect] = useQueryState('effect', effectParser);
   const slashTargets = effect === 'slash';
   const [arrowTuning, setArrowTuning] = useState(readArrowTuning);
@@ -80,6 +88,7 @@ setup
     impact.current = scene;
     scene?.setSlashTuning(slashTuning);
     scene?.setArrowTuning(arrowTuning);
+    scene?.setWalkSpeed(walkSpeed);
     setStatus(scene ? 'ready' : 'unavailable');
     return () => {
       scene?.dispose();
@@ -135,6 +144,7 @@ main.impact-workspace
     if effect === 'movement'
       section(class="grid gap-2 p-4" aria-label="Character Movement")
         h2(class="font-semibold") Character Movement
+        ScrubField(label="Walk Speed" value={walkSpeed} defaultValue={DEFAULT_WALK_SPEED} min={MIN_WALK_SPEED} max={MAX_WALK_SPEED} step={0.05} suffix="u/s" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeWalkSpeed})
         p(class="text-sm text-neutral-300") Right-click a spot inside the courtyard to walk there. On touch screens, tap the ground.
         p(class="text-xs text-neutral-400") Drag to orbit or scroll to zoom. The camera stays centered on MS.
     else
