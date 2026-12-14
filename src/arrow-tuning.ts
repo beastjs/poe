@@ -46,6 +46,8 @@ export const DEFAULT_ARROW_TUNING = {
   hitLife: 0.24,
   hitSize: 0.48,
   hitGlow: 0.85,
+  hitMarkSize: 0.21,
+  hitMarkLife: 4.0,
   ...DEFAULT_HIT_SPLINTER_TUNING,
 }
 
@@ -104,6 +106,8 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
   { label: 'Impact', fields: [
     { key: 'hitLife', label: 'Flash life', min: 0, max: 1.5, step: 0.01, unit: 's' },
     { key: 'hitSize', label: 'Flash size', min: 0, max: 1.2, step: 0.01, unit: 'u' },
+    { key: 'hitMarkSize', label: 'Hit mark size', min: 0, max: 0.42, step: 0.01, unit: 'u' },
+    { key: 'hitMarkLife', label: 'Hit mark life', min: 0, max: 12, step: 0.1, unit: 's' },
     { key: 'hitGlow', label: 'Flash glow', min: 0, max: 1, step: 0.01, unit: '' },
   ] },
   { label: 'Metal Chips', fields: CHIP_CONTROLS.map(field =>

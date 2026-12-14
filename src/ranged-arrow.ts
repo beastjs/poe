@@ -6,6 +6,7 @@ import { createBloodSplats } from './blood-splats'
 import svModelUrl from './lib/models/sv.glb?url'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
 import { BOW_RELEASE_MS, loadRangedArcher } from './ranged-archer'
+import { createRangedHitMarks, type HitSurface } from './ranged-hit-marks'
 import { createRangedHitReaction } from './ranged-hit-reaction'
 import { createRangedTargetRaycast } from './ranged-target-raycast'
 
@@ -46,12 +47,7 @@ function plumeVariation(position: number, seed: number) {
   return THREE.MathUtils.lerp(hash(cell), hash(cell + 1), THREE.MathUtils.smoothstep(position, cell, cell + 1))
 }
 
-type TrailAnchor = {
-  mesh?: THREE.Mesh
-  point: THREE.Vector3
-  vertices: THREE.Vector3
-  barycentric: THREE.Vector3
-}
+type TrailAnchor = HitSurface & { point: THREE.Vector3 }
 
 function positionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3, out: THREE.Vector3) {
   out.lerpVectors(from, to, t)
@@ -67,7 +63,8 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   const hitChips = createHitSplinters()
   const bloodSplats = createBloodSplats()
   const hitBlood = createHitSplinters('blood', bloodSplats)
-  group.add(launchStreaks.mesh, hitChips.mesh, hitBlood.mesh, bloodSplats.mesh)
+  const hitMarks = createRangedHitMarks()
+  group.add(launchStreaks.mesh, hitChips.mesh, hitBlood.mesh, bloodSplats.mesh, hitMarks.mesh)
   const shaft = new THREE.CylinderGeometry(0.012, 0.012, SHAFT_LENGTH, 8)
   const tip = new THREE.ConeGeometry(0.032, 0.09, 8)
   const crossBlade = new THREE.BufferGeometry()
@@ -176,6 +173,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   let loadingArcher = false
   let archerUnavailable = false
   let currentTuning = DEFAULT_ARROW_TUNING
+  let visualTime = 0
   let recoil = 0
   let bowShotAge = Infinity
   let lastArcherShot = -Infinity
@@ -243,6 +241,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         })
         targetRaycast = createRangedTargetRaycast(sv)
         fallback.visible = false
+        hitMarks.clear()
         updateTargetTransform()
         if (group.visible) onTargetReady?.()
       })
@@ -255,6 +254,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   }
 
   function setPositions(tuning: ArrowTuning) {
+    if (tuning.hitMarkSize <= 0 || tuning.hitMarkLife <= 0) hitMarks.clear()
     if (currentTuning.metalChips && !tuning.metalChips) hitChips.clear()
     if (currentTuning.blood && !tuning.blood) {
       hitBlood.clear()
@@ -289,6 +289,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     }
     foot.position.y = 0.036 - tuning.targetY
     updateTargetTransform()
+    hitMarks.update(visualTime)
   }
   setPositions(DEFAULT_ARROW_TUNING)
 
@@ -428,6 +429,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         noiseAmount: { value: 0 },
         flowTime: { value: 0 },
         dispersion: { value: 0 },
+        impactCap: { value: 0 },
         seed: { value: 0 }
       },
       vertexShader: `
@@ -452,6 +454,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         uniform float noiseAmount;
         uniform float flowTime;
         uniform float dispersion;
+        uniform float impactCap;
         uniform float seed;
 
         float hash(vec3 p) {
@@ -490,6 +493,12 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
             float edge = 1. - smoothstep(.16, 1., abs(vEdge));
             // Spread light into a softer, patchy cloud as the ribbon loses cohesion.
             coverage *= mix(1., edge * mix(.12, 1., density), dispersion);
+          }
+          if (impactCap > 0. && vWeight > 1. - impactCap) {
+            // Feather a half ellipse into the end of the ribbon, without extending past contact.
+            float alongCap = (vWeight - (1. - impactCap)) / impactCap;
+            float capDistance = length(vec2(vEdge, alongCap));
+            coverage *= 1. - smoothstep(.9, 1.012, capDistance);
           }
           gl_FragColor = vec4(tint, opacity * vWeight * vWeight * coverage);
         }
@@ -613,7 +622,6 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   const view = camera.getWorldDirection(new THREE.Vector3())
   const plumeView = view.clone()
   const plumeSide = new THREE.Vector3()
-  let visualTime = 0
 
   function directionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3) {
     tangent.subVectors(to, from).addScaledVector(up, 4 * height * (1 - 2 * t))
@@ -682,6 +690,12 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     const seed: number = trailUniforms.seed.value
     const span = lead - tail
     const plumeScale = Math.min(1, span * 8)
+    // Keep the rounded part proportional to the width in world units.
+    const endSpeed = shot.hit ? Math.hypot(
+      to.x - from.x, to.y - from.y + 4 * tuning.arcHeight * (1 - 2 * lead), to.z - from.z,
+    ) : 0
+    trailUniforms.impactCap.value = shot.hit && span > 0
+      ? Math.min(1, 1.15 * tuning.trailWidth / Math.max(1e-6, endSpeed * span)) : 0
     for (let i = 0; i < TRAIL_SAMPLES; i++) {
       const t = i / (TRAIL_SAMPLES - 1)
       const progress = THREE.MathUtils.lerp(tail, lead, t)
@@ -782,6 +796,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
             shot.hit = contact !== undefined
             if (contact !== undefined) {
               const heading = directionAt(contact, tuning.arcHeight, from, to)
+              hitMarks.add(shot.anchor, hitNormal, now, currentTuning.hitMarkSize, currentTuning.hitMarkLife)
               if (hitReaction) {
                 hitReaction.trigger(shot.endedAt, contactPoint, heading)
                 landed = true
@@ -834,7 +849,8 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       const chipsAlive = hitChips.update(now)
       const bloodAlive = hitBlood.update(now)
       const splatsAlive = bloodSplats.update(now)
-      return live || reactionAlive || chipsAlive || bloodAlive || splatsAlive || Boolean(svMixer) || lastArcherShot > -Infinity
+      const marksAlive = hitMarks.update(now)
+      return live || reactionAlive || chipsAlive || bloodAlive || splatsAlive || marksAlive || Boolean(svMixer) || lastArcherShot > -Infinity
     },
     render(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
       airWave.render(renderer, scene, camera)
@@ -851,6 +867,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       hitChips.clear()
       hitBlood.clear()
       bloodSplats.clear()
+      hitMarks.clear()
       for (const shot of shots) {
         shot.start = -Infinity
         shot.anchor.mesh = undefined
@@ -869,6 +886,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       hitChips.dispose()
       hitBlood.dispose()
       bloodSplats.dispose()
+      hitMarks.dispose()
       airWave.dispose()
       for (const { trail, burst, materials } of shots) {
         trail.geometry.dispose()
