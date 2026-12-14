@@ -1,7 +1,8 @@
 import { createProjectileAirWave, AIR_WAVE_EXEMPT_LAYER } from './projectile-air-wave'
 import * as THREE from 'three'
 import { DEFAULT_ARROW_TUNING, type ArrowTuning, type ProjectileShape } from './arrow-tuning'
-import { createSplinterPool } from './hit-splinters'
+import { createHitSplinters, createSplinterPool } from './hit-splinters'
+import { createBloodSplats } from './blood-splats'
 import svModelUrl from './lib/models/sv.glb?url'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
 import { BOW_RELEASE_MS, loadRangedArcher } from './ranged-archer'
@@ -63,7 +64,10 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   group.visible = false
   const airWave = createProjectileAirWave()
   const launchStreaks = createSplinterPool('blade')
-  group.add(launchStreaks.mesh)
+  const hitChips = createHitSplinters()
+  const bloodSplats = createBloodSplats()
+  const hitBlood = createHitSplinters('blood', bloodSplats)
+  group.add(launchStreaks.mesh, hitChips.mesh, hitBlood.mesh, bloodSplats.mesh)
   const shaft = new THREE.CylinderGeometry(0.012, 0.012, SHAFT_LENGTH, 8)
   const tip = new THREE.ConeGeometry(0.032, 0.09, 8)
   const crossBlade = new THREE.BufferGeometry()
@@ -251,6 +255,11 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   }
 
   function setPositions(tuning: ArrowTuning) {
+    if (currentTuning.metalChips && !tuning.metalChips) hitChips.clear()
+    if (currentTuning.blood && !tuning.blood) {
+      hitBlood.clear()
+      bloodSplats.clear()
+    }
     currentTuning = tuning
     if (!tuning.useArcher) {
       lastArcherShot = -Infinity
@@ -290,7 +299,11 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
   const hitNormal = new THREE.Vector3(),
     boundsHit = new THREE.Vector3(),
     contactPoint = new THREE.Vector3()
-  const cameraFront = camera.getWorldDirection(new THREE.Vector3()).negate().multiplyScalar(0.014)
+  const towardsViewer = camera.getWorldDirection(new THREE.Vector3()).negate()
+  const cameraFront = towardsViewer.clone().multiplyScalar(0.014)
+  const hitNormalMatrix = new THREE.Matrix3()
+  const impactFan = new THREE.Vector3()
+  const splinterContact = { point: contactPoint, normal: hitNormal }
 
   function findContact(
     from: THREE.Vector3,
@@ -332,8 +345,13 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
           if (flash) {
             contactPoint.copy(hit.point)
             flash.copy(hit.point).add(cameraFront)
-            if (hit.face)
-              flash.addScaledVector(hitNormal.copy(hit.face.normal).transformDirection(hit.object.matrixWorld), 0.035)
+            if (hit.face) {
+              hitNormal.copy(hit.face.normal).applyNormalMatrix(hitNormalMatrix.getNormalMatrix(hit.object.matrixWorld))
+              flash.addScaledVector(hitNormal, 0.035)
+            } else {
+              hitNormal.copy(cast.ray.direction).negate()
+            }
+            if (hitNormal.dot(cast.ray.direction) > 0) hitNormal.negate()
           }
           return THREE.MathUtils.lerp(start, end, (i - 1 + hit.distance / distance) / subdivisions)
         }
@@ -593,6 +611,9 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     to.addScaledVector(aimSide, radius * Math.cos(angle)).addScaledVector(aimUp, radius * Math.sin(angle))
   }
   const view = camera.getWorldDirection(new THREE.Vector3())
+  const plumeView = view.clone()
+  const plumeSide = new THREE.Vector3()
+  let visualTime = 0
 
   function directionAt(t: number, height: number, from: THREE.Vector3, to: THREE.Vector3) {
     tangent.subVectors(to, from).addScaledVector(up, 4 * height * (1 - 2 * t))
@@ -642,6 +663,60 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     return true
   }
 
+  function updateTrail(shot: (typeof shots)[number], now: number) {
+    const { trail, positions, tuning, from, to, start } = shot
+    const head = shot.progress
+    const endAge = Math.max(0, now - shot.endedAt)
+    const trailMs = tuning.trailFade * 1000
+    const flying = shot.endedAt === Infinity
+    const lead = trailHeadAt(head, (shot.hit ? 0 : BODY_LENGTH[tuning.shape]) + tuning.trailGap, from, to, tuning.arcHeight)
+    if (shot.hit) {
+      positionAt(head, tuning.arcHeight, from, to, sample)
+      anchorOffset.subVectors(getTrailAnchor(shot.anchor, deformed), sample)
+    }
+    const tail = Math.max(0, lead - tuning.trailLength / 100)
+    const fadeProgress = flying || trailMs <= 0 ? 0 : Math.min(1, endAge / trailMs)
+    // Begin the drift on the first post-contact frame, then keep moving through the fade.
+    const dispersion = (tuning.trailDispersion / 100) * fadeProgress
+    const trailUniforms = trail.material.uniforms
+    const seed: number = trailUniforms.seed.value
+    const span = lead - tail
+    const plumeScale = Math.min(1, span * 8)
+    for (let i = 0; i < TRAIL_SAMPLES; i++) {
+      const t = i / (TRAIL_SAMPLES - 1)
+      const progress = THREE.MathUtils.lerp(tail, lead, t)
+      positionAt(progress, tuning.arcHeight, from, to, sample)
+      const heading = directionAt(progress, tuning.arcHeight, from, to)
+      side.crossVectors(heading, view)
+      if (side.lengthSq() < 1e-10) side.crossVectors(heading, Math.abs(heading.y) < 0.95 ? up : fallbackAxis)
+      side.normalize()
+      const pin = shot.hit ? THREE.MathUtils.smoothstep(t, 0.56, 1) : 0
+      if (pin > 0) sample.addScaledVector(anchorOffset, pin)
+      let width = tuning.trailWidth * t
+      if (dispersion > 0) {
+        // Each patch drifts on its own in a fixed direction, never oscillating.
+        const patch = plumeVariation(progress * 10, seed)
+        const drift = plumeVariation(progress * 5, seed + 19)
+        const lift = plumeVariation(progress * 7, seed + 37)
+        const amount = dispersion * plumeScale * (1.12 - 0.26 * t) * (1 - pin)
+        plumeSide.crossVectors(heading, plumeView).normalize()
+        sample.addScaledVector(plumeSide, (drift - 0.5) * 0.38 * amount)
+        sample.y += (0.03 + 0.18 * lift) * amount
+        width *= 1 + amount * (2.2 + 2.8 * patch)
+      }
+      side.multiplyScalar(width)
+      positions.setXYZ(i * 2, sample.x - side.x, sample.y - side.y, sample.z - side.z)
+      positions.setXYZ(i * 2 + 1, sample.x + side.x, sample.y + side.y, sample.z + side.z)
+    }
+    positions.needsUpdate = true
+    // Keep the last ribbon in place when the body disappears. Ease its opacity
+    // independently, so the first frame after impact doesn't look like a cut.
+    const fade = flying ? 1 : 1 - THREE.MathUtils.smoothstep(endAge, 0, trailMs)
+    trailUniforms.dispersion.value = dispersion
+    trailUniforms.opacity.value = tuning.trailGlow * fade * (1 - dispersion * 0.42)
+    trailUniforms.flowTime.value = (now - start) / 1_000
+  }
+
   return {
     group,
     setEnabled(enabled: boolean) {
@@ -664,7 +739,18 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         lastArcherShot = now
       }
     },
+    cameraChanged(redraw: boolean) {
+      camera.getWorldDirection(view)
+      towardsViewer.copy(view).negate()
+      cameraFront.copy(towardsViewer).multiplyScalar(0.014)
+      if (!redraw) return
+      for (const shot of shots) {
+        if (shot.burst.visible) shot.burst.quaternion.copy(camera.quaternion)
+        if (shot.trail.visible) updateTrail(shot, visualTime)
+      }
+    },
     update(now: number) {
+      visualTime = now
       airWave.begin(now)
       if (!group.visible) return false
       if (sv && svMixer && svClip) {
@@ -694,9 +780,20 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
           if (contact !== undefined || nextProgress >= maxProgress) {
             shot.endedAt = start + shot.progress * msPerProgress
             shot.hit = contact !== undefined
-            if (contact !== undefined && hitReaction) {
-              hitReaction.trigger(shot.endedAt, contactPoint, directionAt(contact, tuning.arcHeight, from, to))
-              landed = true
+            if (contact !== undefined) {
+              const heading = directionAt(contact, tuning.arcHeight, from, to)
+              if (hitReaction) {
+                hitReaction.trigger(shot.endedAt, contactPoint, heading)
+                landed = true
+              }
+              if (currentTuning.metalChips || currentTuning.blood) {
+                // Deflect the cosmetic particles outward along the struck surface.
+                impactFan.copy(heading).addScaledVector(hitNormal, -heading.dot(hitNormal))
+                if (impactFan.lengthSq() < 1e-6) impactFan.crossVectors(hitNormal, Math.abs(hitNormal.y) < 0.9 ? up : fallbackAxis)
+                impactFan.normalize().addScaledVector(hitNormal, 0.35).normalize()
+                if (currentTuning.metalChips) hitChips.burst(splinterContact, towardsViewer, now, impactFan, currentTuning)
+                if (currentTuning.blood) hitBlood.burst(splinterContact, towardsViewer, now, impactFan, currentTuning)
+              }
             }
           }
         }
@@ -707,7 +804,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         targetRaycast.invalidate()
       }
       for (const shot of shots) {
-        const { bolt, burst, trail, start, positions, tuning, from, to } = shot
+        const { bolt, burst, trail, start, tuning, from, to } = shot
         if (start === -Infinity || now < start) continue
         const endAge = Math.max(0, now - shot.endedAt)
         const hitMs = tuning.hitLife * 1000
@@ -726,55 +823,18 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
           if (tuning.airShockwave) airWave.add(bolt.position, heading)
         }
         if (burst.visible) {
+          burst.quaternion.copy(camera.quaternion)
           const fade = endAge / hitMs
           burst.scale.setScalar(tuning.hitSize * (0.125 + 0.875 * fade))
           burst.material.opacity = (1 - fade) ** 2 * tuning.hitGlow
         }
         if (!trail.visible) continue
-        const lead = trailHeadAt(head, (shot.hit ? 0 : BODY_LENGTH[tuning.shape]) + tuning.trailGap, from, to, tuning.arcHeight)
-        if (shot.hit) {
-          positionAt(head, tuning.arcHeight, from, to, sample)
-          anchorOffset.subVectors(getTrailAnchor(shot.anchor, deformed), sample)
-        }
-        const tail = Math.max(0, lead - tuning.trailLength / 100)
-        const fadeProgress = flying || trailMs <= 0 ? 0 : Math.min(1, endAge / trailMs)
-        // Begin the drift on the first post-contact frame, then keep moving through the fade.
-        const dispersion = (tuning.trailDispersion / 100) * fadeProgress
-        const trailUniforms = trail.material.uniforms
-        const seed: number = trailUniforms.seed.value
-        const span = lead - tail
-        const plumeScale = Math.min(1, span * 8)
-        for (let i = 0; i < TRAIL_SAMPLES; i++) {
-          const t = i / (TRAIL_SAMPLES - 1)
-          const progress = THREE.MathUtils.lerp(tail, lead, t)
-          positionAt(progress, tuning.arcHeight, from, to, sample)
-          side.crossVectors(directionAt(progress, tuning.arcHeight, from, to), view).normalize()
-          const pin = shot.hit ? THREE.MathUtils.smoothstep(t, 0.56, 1) : 0
-          if (pin > 0) sample.addScaledVector(anchorOffset, pin)
-          let width = tuning.trailWidth * t
-          if (dispersion > 0) {
-            // Each patch drifts on its own in a fixed direction, never oscillating.
-            const patch = plumeVariation(progress * 10, seed)
-            const drift = plumeVariation(progress * 5, seed + 19)
-            const lift = plumeVariation(progress * 7, seed + 37)
-            const amount = dispersion * plumeScale * (1.12 - 0.26 * t) * (1 - pin)
-            sample.addScaledVector(side, (drift - 0.5) * 0.38 * amount)
-            sample.y += (0.03 + 0.18 * lift) * amount
-            width *= 1 + amount * (2.2 + 2.8 * patch)
-          }
-          side.multiplyScalar(width)
-          positions.setXYZ(i * 2, sample.x - side.x, sample.y - side.y, sample.z - side.z)
-          positions.setXYZ(i * 2 + 1, sample.x + side.x, sample.y + side.y, sample.z + side.z)
-        }
-        positions.needsUpdate = true
-        // Keep the last ribbon in place when the body disappears. Ease its opacity
-        // independently, so the first frame after impact doesn't look like a cut.
-        const fade = flying ? 1 : 1 - THREE.MathUtils.smoothstep(endAge, 0, trailMs)
-        trailUniforms.dispersion.value = dispersion
-        trailUniforms.opacity.value = tuning.trailGlow * fade * (1 - dispersion * 0.42)
-        trailUniforms.flowTime.value = (now - start) / 1_000
+        updateTrail(shot, now)
       }
-      return live || reactionAlive || Boolean(svMixer) || lastArcherShot > -Infinity
+      const chipsAlive = hitChips.update(now)
+      const bloodAlive = hitBlood.update(now)
+      const splatsAlive = bloodSplats.update(now)
+      return live || reactionAlive || chipsAlive || bloodAlive || splatsAlive || Boolean(svMixer) || lastArcherShot > -Infinity
     },
     render(renderer: THREE.WebGLRenderer, scene: THREE.Scene) {
       airWave.render(renderer, scene, camera)
@@ -788,6 +848,9 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       hitReaction?.reset()
       targetRaycast.invalidate()
       launchStreaks.clear()
+      hitChips.clear()
+      hitBlood.clear()
+      bloodSplats.clear()
       for (const shot of shots) {
         shot.start = -Infinity
         shot.anchor.mesh = undefined
@@ -803,6 +866,9 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       if (sv) disposePracticeEnemy(sv)
       archer?.dispose()
       launchStreaks.dispose()
+      hitChips.dispose()
+      hitBlood.dispose()
+      bloodSplats.dispose()
       airWave.dispose()
       for (const { trail, burst, materials } of shots) {
         trail.geometry.dispose()

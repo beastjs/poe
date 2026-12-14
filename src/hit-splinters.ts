@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { PARTICLE_FLOOR, type createBloodSplats } from './blood-splats'
-import type { SlashTuning } from './slash-tuning'
+import type { HitSplinterTuning } from './slash-tuning'
 
 export type SlashContact = {
   point: THREE.Vector3
@@ -174,7 +174,7 @@ export function createSplinterPool(mode: 'metal' | 'blade' | 'blood' = 'metal') 
       }
     },
     add(origin: THREE.Vector3, velocity: THREE.Vector3, now: number, life: number, length: number,
-        width: number, glow: number, tint?: THREE.Color, inward?: THREE.Vector3, radius = 0, physics?: Pick<SlashTuning, 'chipGravity' | 'chipMaxReach' | 'chipOrangeGlow'>, hasRedTip = 0) {
+        width: number, glow: number, tint?: THREE.Color, inward?: THREE.Vector3, radius = 0, physics?: Pick<HitSplinterTuning, 'chipGravity' | 'chipMaxReach' | 'chipOrangeGlow'>, hasRedTip = 0) {
       const index = cursor
       cursor = (cursor + 1) % CAPACITY
       geometry.instanceCount = Math.max(geometry.instanceCount, index + 1)
@@ -218,7 +218,7 @@ export function createHitSplinters(mode: 'metal' | 'blood' = 'metal', splats?: R
   return {
     ...pool,
     burst({ point, normal }: SlashContact, towardCamera: THREE.Vector3, now: number,
-        slashDirection: THREE.Vector3, tuning: SlashTuning) {
+        effectDirection: THREE.Vector3, tuning: HitSplinterTuning) {
       const isBlood = mode === 'blood'
       const { chipCount, chipBias, chipSpread, chipLife, chipLength, chipWidth, chipSpeed, chipGlow, chipRedTipChance } = isBlood ? {
         chipCount: tuning.bloodCount, chipBias: tuning.bloodBias, chipSpread: tuning.bloodSpread,
@@ -232,11 +232,11 @@ export function createHitSplinters(mode: 'metal' | 'blood' = 'metal', splats?: R
       origin.copy(point).addScaledVector(normal, 0.025).addScaledVector(towardCamera, 0.025)
       const guided = Math.round(chipCount * chipBias / 100)
       const spread = THREE.MathUtils.degToRad(chipSpread)
-      sideways.crossVectors(towardCamera, slashDirection).normalize()
+      sideways.crossVectors(towardCamera, effectDirection).normalize()
       for (let i = 0; i < chipCount; i++) {
         if (i < guided) {
           const angle = randomBetween(-spread, spread)
-          direction.copy(slashDirection).multiplyScalar(Math.cos(angle))
+          direction.copy(effectDirection).multiplyScalar(Math.cos(angle))
             .addScaledVector(sideways, Math.sin(angle)).addScaledVector(towardCamera, randomBetween(0.22, 0.5))
           const facing = normal.dot(towardCamera)
           const needed = 0.08 - direction.dot(normal)

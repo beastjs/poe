@@ -130,7 +130,7 @@ setup
   };
 
 main.impact-workspace
-  EffectStage(canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
+  EffectStage(setCameraView={(view) => impact.current?.setCameraView(view)} canvas={canvas} status={status} paused={paused} effect={effect} shootArrow={() => impact.current?.shootArrow()} arrowAutoFire={arrowAutoFire} toggleArrowAutoFire={toggleArrowAutoFire} smokeEnabled={smokeEnabled} explosionEnabled={explosionEnabled} onEffectChange={(value) => { void setEffect(value); }} hitTarget={() => impact.current?.slashTarget(0)} fire={() => impact.current?.burst(currentTuning)} toggleSmoke={toggleSmoke} toggleExplosion={toggleExplosion} togglePause={togglePause})
   aside.impact-sidebar(ref={sidebar} aria-label="Effect controls" tabindex="0")
     if effect === 'arrow'
       div(class="contents")

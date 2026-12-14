@@ -1,14 +1,4 @@
-export const DEFAULT_SLASH_TUNING = {
-  minLength: 0.62,
-  maxLength: 1.14,
-  minThickness: 0.55,
-  maxThickness: 1,
-  turnSpread: 55,
-  curveRadius: 0,
-  sweepTime: 0.09,
-  trailLife: 0.30,
-  glow: 1,
-  magicMist: false,
+export const DEFAULT_HIT_SPLINTER_TUNING = {
   metalChips: true,
   chipColor: "#fffaed",
   blood: false,
@@ -36,6 +26,20 @@ export const DEFAULT_SLASH_TUNING = {
   chipGlow: 1,
   chipOrangeGlow: 1,
   chipRedTipChance: 35,
+}
+
+export const DEFAULT_SLASH_TUNING = {
+  minLength: 0.62,
+  maxLength: 1.14,
+  minThickness: 0.55,
+  maxThickness: 1,
+  turnSpread: 55,
+  curveRadius: 0,
+  sweepTime: 0.09,
+  trailLife: 0.30,
+  glow: 1,
+  magicMist: false,
+  ...DEFAULT_HIT_SPLINTER_TUNING,
   streakCount: 6,
   streakLife: 0.19,
   streakLength: 1,
@@ -49,6 +53,7 @@ export const DEFAULT_SLASH_TUNING = {
   haloColor: "#5e8cff",
 }
 
+export type HitSplinterTuning = typeof DEFAULT_HIT_SPLINTER_TUNING
 export type SlashTuning = typeof DEFAULT_SLASH_TUNING
 export type SlashNumericKey = Exclude<keyof SlashTuning, "bladeColor" | "haloColor" | "magicMist" | "metalChips" | "chipColor" | "bloodColor" | "blood">
 

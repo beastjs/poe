@@ -25,6 +25,8 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   const material = new THREE.ShaderMaterial({
     transparent: true,
     depthWrite: false,
+    side: THREE.DoubleSide,
+    forceSinglePass: true,
     blending: THREE.AdditiveBlending,
     uniforms: {
       head: { value: -0.75 },
@@ -170,6 +172,19 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
   const towardsCamera = new THREE.Vector3()
   camera.getWorldDirection(towardsCamera).negate()
   const center = origin.clone().addScaledVector(towardsCamera, 0.38)
+  const modelHitCenter = new THREE.Vector3()
+  const modelSize = new THREE.Vector3()
+  const absoluteView = new THREE.Vector3()
+
+  function updateCutCenter() {
+    camera.getWorldDirection(towardsCamera).negate()
+    if (modelSize.lengthSq() === 0) {
+      center.copy(origin).addScaledVector(towardsCamera, 0.38)
+      return
+    }
+    absoluteView.set(Math.abs(towardsCamera.x), Math.abs(towardsCamera.y), Math.abs(towardsCamera.z))
+    center.copy(modelHitCenter).addScaledVector(towardsCamera, modelSize.dot(absoluteView) * 0.5 + 0.06)
+  }
   const strokes = Array.from({ length: MAX_SIMULTANEOUS }, () => {
     const mesh = new THREE.Mesh(plane, material.clone())
     mesh.position.copy(center)
@@ -242,14 +257,11 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
       target.visible = false
       base.visible = false
       const bounds = new THREE.Box3().setFromObject(model, true)
-      const size = bounds.getSize(new THREE.Vector3())
-      const hitCenter = bounds.getCenter(new THREE.Vector3())
-      hitCenter.y = bounds.min.y + size.y * 0.58
-      const front = size.dot(towardsCamera.clone().set(
-        Math.abs(towardsCamera.x), Math.abs(towardsCamera.y), Math.abs(towardsCamera.z),
-      )) * 0.5
-      center.copy(hitCenter).addScaledVector(towardsCamera, front + 0.06)
-      raycaster.setFromCamera(pointer.copy(hitCenter.clone().project(camera)), camera)
+      bounds.getSize(modelSize)
+      bounds.getCenter(modelHitCenter)
+      modelHitCenter.y = bounds.min.y + modelSize.y * 0.58
+      updateCutCenter()
+      raycaster.setFromCamera(pointer.copy(modelHitCenter.clone().project(camera)), camera)
       const chest = raycaster.intersectObject(model, true)[0]
       defaultContact = chest ? surfaceContact(chest) : { point: center.clone(), normal: towardsCamera.clone() }
       for (const stroke of strokes) {
@@ -310,6 +322,7 @@ export function createMagicSlash(camera: THREE.Camera, renderer?: THREE.WebGLRen
     },
     fire(index: number, now: number, tuning: SlashTuning, contact?: SlashContact) {
       if (!group.visible || index !== 0) return
+      updateCutCenter()
       if (!contact && defaultContact && enemy) {
         contact = {
           point: defaultContact.point.clone().applyQuaternion(recoilRotation).add(enemy.position),

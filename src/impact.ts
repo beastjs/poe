@@ -3,6 +3,7 @@ import { createRangedArrow } from './ranged-arrow'
 import type { SlashContact } from './hit-splinters'
 import { DEFAULT_SLASH_TUNING, type SlashTuning } from './slash-tuning'
 import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { createMagicSlash } from './magic-slash'
 import { createSparks, DEFAULT_SPARK_TUNING, type SparkTuning } from './sparks'
 import { createSmoke, DEFAULT_SMOKE_TUNING, type SmokeTuning } from './smoke'
@@ -31,7 +32,10 @@ export const DEFAULT_IMPACT_TUNING: ImpactTuning = {
 
 export type LabEffect = 'fire' | 'slash' | 'arrow'
 
+export type StageCameraView = 'default' | 'overhead'
+
 export interface ImpactScene {
+  setCameraView(view: StageCameraView): void
   burst(tuning?: ImpactTuning): void
   setEffect(effect: LabEffect): void
   shootArrow(): void
@@ -54,8 +58,22 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
   scene.background = new THREE.Color(0x0e0e0e)
 
   const camera = new THREE.PerspectiveCamera(38, 1, 0.1, 60)
-  camera.position.set(4, 3.4, 6)
-  camera.lookAt(0, 0.45, 0)
+  const defaultPosition = new THREE.Vector3(4, 3.4, 6)
+  const defaultFocus = new THREE.Vector3(0, 0.45, 0)
+  camera.position.copy(defaultPosition)
+  camera.lookAt(defaultFocus)
+  const overheadPosition = new THREE.Vector3(4.2, 8.3, 5.4)
+  const startingPose = () => ({ position: defaultPosition.clone(), focus: defaultFocus.clone() })
+  const cameraPoses = { fire: startingPose(), slash: startingPose(), arrow: startingPose() }
+  const orbit = new OrbitControls(camera)
+  orbit.target.copy(defaultFocus)
+  orbit.minDistance = 1.5
+  orbit.maxDistance = 24
+  orbit.maxPolarAngle = Math.PI * 0.48
+  orbit.screenSpacePanning = false
+  orbit.update()
+  orbit.connect(canvas)
+  orbit.cursorStyle = 'grab'
 
   const floorGeometry = new THREE.PlaneGeometry(200, 200)
   const floorMaterial = new THREE.MeshBasicMaterial({ color: 0x0e0e0e })
@@ -137,6 +155,15 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     arrow.render(renderer, scene)
   }
 
+  orbit.addEventListener('change', () => {
+    if (effect === 'arrow') arrow.cameraChanged(frame === null)
+    if (effect === 'fire') {
+      flash.quaternion.copy(camera.quaternion)
+      if (frame === null && smokeEnabled) smoke.update(lastFrameTime)
+    }
+    if (frame === null) renderScene()
+  })
+
   function draw(wallTime: number) {
     frame = null
     if (pausedTime !== null) return
@@ -191,8 +218,34 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     draw(wallTime)
   }
 
+  let slashPress: { id: number; x: number; y: number } | undefined
+  let suppressSlashClick = false
+  function trackPress(event: PointerEvent) {
+    if (effect !== 'slash') return
+    if (!event.isPrimary || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) {
+      suppressSlashClick = true
+      return
+    }
+    suppressSlashClick = event.button !== 0
+    slashPress = { id: event.pointerId, x: event.clientX, y: event.clientY }
+  }
+  function trackDrag(event: PointerEvent) {
+    if (event.pointerId !== slashPress?.id) return
+    if (Math.hypot(event.clientX - slashPress.x, event.clientY - slashPress.y) > 3) suppressSlashClick = true
+  }
+  function endPress(event: PointerEvent) {
+    trackDrag(event)
+    if (event.pointerId === slashPress?.id) slashPress = undefined
+    if (event.type === 'pointercancel') suppressSlashClick = true
+  }
+  canvas.addEventListener('pointerdown', trackPress)
+  canvas.addEventListener('pointermove', trackDrag)
+  canvas.addEventListener('pointerup', endPress)
+  canvas.addEventListener('pointercancel', endPress)
+
   function hitTarget(event: MouseEvent) {
-    if (!sword.group.visible || pausedTime !== null) return
+    if (!sword.group.visible || pausedTime !== null || (event.detail > 0 && suppressSlashClick)) return
+    camera.updateMatrixWorld()
     const rect = canvas.getBoundingClientRect()
     const x = (event.clientX - rect.left) / rect.width * 2 - 1
     const y = 1 - (event.clientY - rect.top) / rect.height * 2
@@ -220,6 +273,11 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       }
       draw(wallTime)
     },
+    setCameraView(view) {
+      camera.position.copy(view === 'overhead' ? overheadPosition : defaultPosition)
+      orbit.target.copy(defaultFocus)
+      orbit.update()
+    },
     setArrowTuning(tuning) {
       arrowTuning = tuning
       arrow.setPositions(tuning)
@@ -245,6 +303,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     },
     setEffect(next) {
       if (next === effect) return
+      cameraPoses[effect].position.copy(camera.position)
+      cameraPoses[effect].focus.copy(orbit.target)
+      slashPress = undefined
+      suppressSlashClick = false
       effect = next
       cancelFrame()
       plainFlash = false
@@ -257,6 +319,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       arrow.clear()
       arrow.setEnabled(next === 'arrow')
       sword.setEnabled(next === 'slash')
+      camera.position.copy(cameraPoses[next].position)
+      orbit.target.copy(cameraPoses[next].focus)
+      orbit.update()
       if (next === 'arrow' && pausedTime === null) draw(performance.now())
       else renderScene()
     },
@@ -305,6 +370,11 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
     dispose() {
       cancelFrame()
       observer.disconnect()
+      orbit.dispose()
+      canvas.removeEventListener('pointerdown', trackPress)
+      canvas.removeEventListener('pointermove', trackDrag)
+      canvas.removeEventListener('pointerup', endPress)
+      canvas.removeEventListener('pointercancel', endPress)
       canvas.removeEventListener('click', hitTarget)
       sparks.dispose()
       smoke.dispose()

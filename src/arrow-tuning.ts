@@ -1,3 +1,5 @@
+import { BLOOD_CONTROLS, CHIP_CONTROLS, DEFAULT_HIT_SPLINTER_TUNING } from './slash-tuning'
+
 export const PROJECTILE_SHAPES = [
   { value: 'arrow', label: 'Arrow' },
   { value: 'shaft', label: 'Rod' },
@@ -44,6 +46,7 @@ export const DEFAULT_ARROW_TUNING = {
   hitLife: 0.24,
   hitSize: 0.48,
   hitGlow: 0.85,
+  ...DEFAULT_HIT_SPLINTER_TUNING,
 }
 
 export type ArrowTuning = typeof DEFAULT_ARROW_TUNING
@@ -103,6 +106,10 @@ export const ARROW_CONTROL_GROUPS: readonly { label: string; fields: readonly Ar
     { key: 'hitSize', label: 'Flash size', min: 0, max: 1.2, step: 0.01, unit: 'u' },
     { key: 'hitGlow', label: 'Flash glow', min: 0, max: 1, step: 0.01, unit: '' },
   ] },
+  { label: 'Metal Chips', fields: CHIP_CONTROLS.map(field =>
+    field.key === 'chipBias' ? { ...field, label: 'Impact direction bias' } : field) },
+  { label: 'Blood', fields: BLOOD_CONTROLS.map(field =>
+    field.key === 'bloodBias' ? { ...field, label: 'Blood direction bias' } : field) },
 ]
 
 export const ARROW_BACKUP_FORMAT = 'poe-ranged-arrow'
@@ -119,9 +126,11 @@ function normalizeArrowTuning(raw: unknown, base = DEFAULT_ARROW_TUNING): ArrowT
   if (!raw || typeof raw !== 'object') return tuning
   const source = raw as Partial<Record<keyof ArrowTuning, unknown>>
   if (isProjectileShape(source.shape)) tuning.shape = source.shape
-  if (typeof source.airShockwave === 'boolean') tuning.airShockwave = source.airShockwave
-  if (typeof source.useArcher === 'boolean') tuning.useArcher = source.useArcher
-  for (const key of ['projectileColor', 'trailColor'] as const) {
+  for (const key of ['airShockwave', 'useArcher', 'metalChips', 'blood'] as const) {
+    const value = source[key]
+    if (typeof value === 'boolean') tuning[key] = value
+  }
+  for (const key of ['projectileColor', 'trailColor', 'chipColor', 'bloodColor'] as const) {
     const color = source[key]
     if (isHexColor(color)) tuning[key] = color.toLowerCase()
   }
@@ -147,8 +156,8 @@ export function parseArrowBackup(raw: unknown, current: ArrowTuning): ArrowTunin
   for (const key of keys) {
     const value = data[key]
     const valid = key === 'shape' ? isProjectileShape(value) :
-      (key === 'airShockwave' || key === 'useArcher') ? typeof value === 'boolean' :
-      key === 'projectileColor' || key === 'trailColor' ? isHexColor(value) :
+      typeof DEFAULT_ARROW_TUNING[key] === 'boolean' ? typeof value === 'boolean' :
+      typeof DEFAULT_ARROW_TUNING[key] === 'string' ? isHexColor(value) :
       typeof value === 'number' && Number.isFinite(value)
     if (!valid) throw new Error('This backup has an invalid Ranged Arrow setting.')
   }
