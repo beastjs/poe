@@ -6,6 +6,7 @@ import svModelUrl from './lib/models/sv.glb?url'
 import { disposePracticeEnemy, fitPracticeEnemy, loadPracticeModel } from './practice-enemy'
 import { BOW_RELEASE_MS, loadRangedArcher } from './ranged-archer'
 import { createRangedHitReaction } from './ranged-hit-reaction'
+import { createRangedTargetRaycast } from './ranged-target-raycast'
 
 const TRAIL_SAMPLES = 18
 const SHAFT_LENGTH = 0.22
@@ -200,10 +201,12 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
     }).finally(() => { loadingArcher = false })
   }
   const targetBounds = new THREE.Box3()
+  let targetRaycast = createRangedTargetRaycast(hull)
 
   function updateTargetTransform() {
     board.updateMatrixWorld(true)
     targetBounds.setFromObject(sv ?? hull)
+    targetRaycast.invalidate()
   }
 
   function loadSV() {
@@ -234,6 +237,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
           if (node.boundingBox)
             node.boundingBox.expandByScalar(node.boundingSphere ? node.boundingSphere.radius * 0.19 : 0)
         })
+        targetRaycast = createRangedTargetRaycast(sv)
         fallback.visible = false
         updateTargetTransform()
         if (group.visible) onTargetReady?.()
@@ -314,7 +318,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
             continue
           }
         }
-        const hit = cast.intersectObject(sv ?? hull, Boolean(sv))[0]
+        const hit = targetRaycast.intersect(cast, next)
         if (hit) {
           if (anchor) {
             anchor.point.copy(hit.point)
@@ -676,6 +680,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         if (now - lastArcherShot >= BOW_RELEASE_MS) lastArcherShot = -Infinity
       }
       let reactionAlive = hitReaction?.update(now) ?? false
+      targetRaycast.invalidate()
       let landed = false
       let live = launchStreaks.update(now)
       for (const shot of shots) {
@@ -697,7 +702,10 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
         }
 
       }
-      if (landed) reactionAlive = hitReaction?.update(now) ?? false
+      if (landed) {
+        reactionAlive = hitReaction?.update(now) ?? false
+        targetRaycast.invalidate()
+      }
       for (const shot of shots) {
         const { bolt, burst, trail, start, positions, tuning, from, to } = shot
         if (start === -Infinity || now < start) continue
@@ -778,6 +786,7 @@ export function createRangedArrow(camera: THREE.Camera, renderer: THREE.WebGLRen
       bowShotAge = Infinity
       if (archer && currentTuning.useArcher) archer.pose(archerOrigin, archerAxis)
       hitReaction?.reset()
+      targetRaycast.invalidate()
       launchStreaks.clear()
       for (const shot of shots) {
         shot.start = -Infinity
