@@ -1,3 +1,4 @@
+import { DEFAULT_LIGHT_DIRECTION, DEFAULT_LIGHT_HEIGHT, DEFAULT_LIGHT_LEVEL, MAX_LIGHT_LEVEL, DEFAULT_LIGHT_SIZE, MIN_LIGHT_SIZE, MAX_LIGHT_SIZE, DEFAULT_GLARE_SHARPNESS, MIN_GLARE_SHARPNESS, MAX_GLARE_SHARPNESS, readCourtyardLight, saveCourtyardLight, type CourtyardLight } from './courtyard-light'
 import { readCourtyardFlooring, saveCourtyardFlooring } from './courtyard-flooring'
 import { hasPaintedSkin, type MovementSkin } from './movement-skin'
 import ScrubField from './components/ui/scrubfield.btsx'
@@ -52,6 +53,12 @@ setup
     const radius = saveLanternRadius(value);
     impact.current?.setLanternRadius(radius);
     setLanternRadius(radius);
+  };
+  const [courtyardLight, setCourtyardLight] = useState(readCourtyardLight);
+  const changeCourtyardLight = (axis: keyof CourtyardLight, value: number) => {
+    const next = saveCourtyardLight({ ...courtyardLight, [axis]: value });
+    impact.current?.setCourtyardLight(next);
+    setCourtyardLight(next);
   };
   const [tileBrightness, setTileBrightness] = useState(readTileBrightness);
   const changeTileBrightness = (value: number) => {
@@ -136,6 +143,7 @@ setup
     scene?.setBowRange(bowRange);
     scene?.setCourtyardFlooring(flooring);
     scene?.setTileBrightness(tileBrightness);
+    scene?.setCourtyardLight(courtyardLight);
     scene?.setLanternRadius(lanternRadius);
     scene?.setLanternBrightness(lanternBrightness);
     scene?.setLanternColor(lanternColor);
@@ -204,6 +212,12 @@ main.impact-workspace
             option(value="ground") Ground
             option(value="cobblestone") Cobblestone
         ScrubField(label="Tile Brightness" value={tileBrightness} defaultValue={DEFAULT_TILE_BRIGHTNESS} min={MIN_TILE_BRIGHTNESS} max={MAX_TILE_BRIGHTNESS} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeTileBrightness})
+        ScrubField(label="Light Direction" value={courtyardLight.direction} defaultValue={DEFAULT_LIGHT_DIRECTION} min={0} max={360} step={1} suffix="°" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('direction', value)})
+        ScrubField(label="Light Height" value={courtyardLight.height} defaultValue={DEFAULT_LIGHT_HEIGHT} min={5} max={85} step={1} suffix="°" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('height', value)})
+        ScrubField(label="Light Size" value={courtyardLight.size} defaultValue={DEFAULT_LIGHT_SIZE} min={MIN_LIGHT_SIZE} max={MAX_LIGHT_SIZE} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('size', value)})
+        ScrubField(label="Water Glare Sharpness" value={courtyardLight.glareSharpness} defaultValue={DEFAULT_GLARE_SHARPNESS} min={MIN_GLARE_SHARPNESS} max={MAX_GLARE_SHARPNESS} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('glareSharpness', value)})
+        ScrubField(label="Light Intensity" value={courtyardLight.intensity} defaultValue={DEFAULT_LIGHT_LEVEL} min={0} max={MAX_LIGHT_LEVEL} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('intensity', value)})
+        ScrubField(label="Scene Brightness" value={courtyardLight.brightness} defaultValue={DEFAULT_LIGHT_LEVEL} min={0} max={MAX_LIGHT_LEVEL} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={(value) => changeCourtyardLight('brightness', value)})
         ScrubField(label="Lantern Radius" value={lanternRadius} defaultValue={DEFAULT_LANTERN_RADIUS} min={MIN_LANTERN_RADIUS} max={MAX_LANTERN_RADIUS} step={0.1} suffix="u" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeLanternRadius})
         ScrubField(label="Lantern Brightness" value={lanternBrightness} defaultValue={DEFAULT_LANTERN_BRIGHTNESS} min={MIN_LANTERN_BRIGHTNESS} max={MAX_LANTERN_BRIGHTNESS} step={1} suffix="%" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeLanternBrightness})
         label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-sm text-neutral-200")

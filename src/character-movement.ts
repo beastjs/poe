@@ -1,3 +1,4 @@
+import { courtyardLightUnit, normalizeCourtyardLightLevels, type CourtyardLight } from './courtyard-light'
 import type { CourtyardFlooring } from './courtyard-flooring'
 import { createCourtyardFloor } from './courtyard-floor'
 import { COURTYARD_MS_HEIGHT, createCourtyardArchery } from './courtyard-archery'
@@ -207,6 +208,13 @@ export function createCharacterMovement(
       if (group.visible) void floor.load()
     },
     setTileBrightness: floor.setBrightness,
+    setCourtyardLight(value: CourtyardLight) {
+      const light = normalizeCourtyardLightLevels(value)
+      key.position.set(...courtyardLightUnit(light)).multiplyScalar(9.5)
+      key.intensity = 2 * light.intensity / 100
+      fill.intensity = 2 * light.brightness / 100
+      floor.setDirectionalLight(key.position, light.intensity / 100, light.size, light.glareSharpness)
+    },
     setLanternRadius: floor.setLanternRadius,
     setLanternBrightness: floor.setLanternBrightness,
     setLanternColor: floor.setLanternColor,

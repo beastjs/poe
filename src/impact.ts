@@ -1,3 +1,4 @@
+import type { CourtyardLight } from './courtyard-light'
 import type { CourtyardFlooring } from './courtyard-flooring'
 import type { MovementSkin } from './movement-skin'
 import { createCharacterMovement } from './character-movement'
@@ -43,6 +44,7 @@ export interface ImpactScene {
   setWalkSpeed(speed: number): void
   setBowRange(radius: number): void
   setCourtyardFlooring(flooring: CourtyardFlooring): void
+  setCourtyardLight(light: CourtyardLight): void
   setTileBrightness(brightness: number): void
   setLanternRadius(radius: number): void
   setLanternBrightness(brightness: number): void
@@ -419,6 +421,10 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       else renderScene()
     },
     setCourtyardFlooring(flooring) { movement.setFlooring(flooring) },
+    setCourtyardLight(angles) {
+      movement.setCourtyardLight(angles)
+      if (effect === 'movement') renderScene()
+    },
     setTileBrightness(brightness) {
       movement.setTileBrightness(brightness)
       if (effect === 'movement') renderScene()

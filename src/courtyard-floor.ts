@@ -1,3 +1,4 @@
+import { courtyardMoonHalo, DEFAULT_LIGHT_SIZE, waterGlareSpreadScale } from './courtyard-light'
 import * as THREE from 'three'
 import { DEFAULT_LANTERN_RADIUS, DEFAULT_TILE_BRIGHTNESS, normalizeLanternRadius, normalizeTileBrightness, DEFAULT_LANTERN_BRIGHTNESS, normalizeLanternBrightness, DEFAULT_LANTERN_COLOR, normalizeLanternColor } from './movement-tuning'
 import { courtyardFlooring, type CourtyardFlooring } from './courtyard-flooring'
@@ -7,6 +8,11 @@ export function createCourtyardFloor(width: number, anisotropy: number, onReady:
   const baseColor = new THREE.Color('#495055')
   const material = new THREE.MeshStandardMaterial({ color: baseColor, roughness: .95 })
   const ambient = { value: DEFAULT_TILE_BRIGHTNESS / 100 }
+  const lightDirection = { value: new THREE.Vector3(-4, 7, 5).normalize() }
+  const lightLevel = { value: 1 }
+  const moonHalo = { value: courtyardMoonHalo(DEFAULT_LIGHT_SIZE) }
+  const glareScale = { value: 1 }
+  const wetFloor = { value: 0 }
   const lanternCenter = { value: new THREE.Vector2() }
   const lanternRadius = { value: DEFAULT_LANTERN_RADIUS }
   const lanternBrightness = { value: DEFAULT_LANTERN_BRIGHTNESS / 100 }
@@ -15,6 +21,11 @@ export function createCourtyardFloor(width: number, anisotropy: number, onReady:
   // Light only the floor, using its own surface color and a smooth world-unit falloff.
   material.onBeforeCompile = shader => {
     shader.uniforms.courtyardAmbient = ambient
+    shader.uniforms.courtyardLightDirection = lightDirection
+    shader.uniforms.courtyardLightLevel = lightLevel
+    shader.uniforms.courtyardMoonHalo = moonHalo
+    shader.uniforms.courtyardGlareScale = glareScale
+    shader.uniforms.courtyardWetFloor = wetFloor
     shader.uniforms.lanternCenter = lanternCenter
     shader.uniforms.lanternRadius = lanternRadius
     shader.uniforms.lanternBrightness = lanternBrightness
@@ -30,7 +41,50 @@ export function createCourtyardFloor(width: number, anisotropy: number, onReady:
       uniform float lanternBrightness;
       uniform vec3 lanternTint;
       uniform float courtyardAmbient;
+      uniform vec3 courtyardLightDirection;
+      uniform float courtyardWetFloor;
+      uniform float courtyardGlareScale;
+      uniform float courtyardLightLevel;
+      uniform float courtyardMoonHalo;
     ` + shader.fragmentShader.replace('#include <opaque_fragment>', `
+      if (courtyardWetFloor > 0.0 && courtyardLightLevel > 0.0) {
+        // Keep a localized wet glint even with the broad reflected source off.
+        // Almost none of the original specular comes back on the rough ground.
+        float wet = 1.0 - smoothstep(.05, .24, roughnessFactor);
+        vec3 toLight = normalize(mat3(viewMatrix) * courtyardLightDirection);
+        vec3 toEye = normalize(vViewPosition);
+        vec3 halfVector = normalize(toLight + toEye);
+        float glareDistance = 1.0 - clamp(dot(normal, halfVector), 0.0, 1.0);
+        float sharpGlare = 1.0 - smoothstep(.002, .025, glareDistance * courtyardGlareScale);
+        // Project the light's virtual image through the reflected view.
+        // Measure the face in view-ray slopes, not floor UVs, so grazing
+        // angles don't stretch the bright core into an egg on screen.
+        vec3 virtualSource = reflect(toLight, nonPerturbedNormal);
+        float keepSpecular = .72 * wet * sharpGlare;
+        if (virtualSource.z < -.08 && toEye.z > .08) {
+          vec2 sourceSlope = virtualSource.xy / -virtualSource.z;
+          vec2 viewSlope = -toEye.xy / toEye.z;
+          vec2 diskOffset = viewSlope - sourceSlope;
+          float dist = length(diskOffset);
+          float coreRadius = .033 * pow(courtyardGlareScale, -.18);
+          // Remove the old roughness-driven hot spot beneath the round face,
+          // but keep the rippled specular outside it.
+          keepSpecular *= smoothstep(.062, .15, dist);
+          float moon = 1.0 - smoothstep(coreRadius * .84, coreRadius, dist);
+          float halo = 0.0;
+          if (courtyardMoonHalo > 0.0) {
+            float r = max(0.0, dist - coreRadius) / courtyardMoonHalo;
+            halo = exp2(-4.5 * r * r) * (1.0 - smoothstep(.72, 1.0, r));
+          }
+          float facing = max(dot(nonPerturbedNormal, toEye), 0.0);
+          float grazing = pow(1.0 - facing, 2.0);
+          outgoingLight += vec3(.88, .94, 1.0) * wet * courtyardLightLevel
+            * (moon * (.88 + .20 * grazing) + .17 * halo);
+        }
+        outgoingLight -= reflectedLight.directSpecular * (1.0 - keepSpecular);
+      } else if (courtyardMoonHalo <= 0.0) {
+        outgoingLight -= reflectedLight.directSpecular;
+      }
       if (lanternRadius > 0.0 && lanternBrightness > 0.0) {
         float edge = length(courtyardPoint - lanternCenter) / lanternRadius;
         // A dim, feathered tail replaces the bright disk. Small, floor-locked
@@ -59,6 +113,12 @@ export function createCourtyardFloor(width: number, anisotropy: number, onReady:
     setBrightness(value: number) {
       ambient.value = normalizeTileBrightness(value) / 100
       material.color.copy(baseColor).multiplyScalar(ambient.value)
+    },
+    setDirectionalLight(direction: THREE.Vector3, intensity: number, size: number, glareSharpness: number) {
+      lightDirection.value.copy(direction).normalize()
+      lightLevel.value = intensity
+      moonHalo.value = courtyardMoonHalo(size)
+      glareScale.value = waterGlareSpreadScale(glareSharpness)
     },
     setLanternBrightness(value: number) { lanternBrightness.value = normalizeLanternBrightness(value) / 100 },
     setLanternColor(value: string) {
@@ -104,6 +164,7 @@ export function createCourtyardFloor(width: number, anisotropy: number, onReady:
       material.aoMap = surface.value
       material.roughnessMap = surface.value
       material.roughness = 1
+      wetFloor.value = requested === 'khufu' ? 0 : 1
       material.needsUpdate = true
       loadedFloor = requested
       for (const texture of previous) texture.dispose()
