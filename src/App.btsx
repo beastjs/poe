@@ -1,8 +1,10 @@
+import { DEFAULT_ARCHER_STEP_DISTANCE, MIN_ARCHER_STEP_DISTANCE, MAX_ARCHER_STEP_DISTANCE, readArcherStepDistance, saveArcherStepDistance } from './movement-tuning'
 import { DEFAULT_LIGHT_DIRECTION, DEFAULT_LIGHT_HEIGHT, DEFAULT_LIGHT_LEVEL, MAX_LIGHT_LEVEL, DEFAULT_LIGHT_SIZE, MIN_LIGHT_SIZE, MAX_LIGHT_SIZE, DEFAULT_GLARE_SHARPNESS, MIN_GLARE_SHARPNESS, MAX_GLARE_SHARPNESS, readCourtyardLight, saveCourtyardLight, type CourtyardLight } from './courtyard-light'
 import { readCourtyardFlooring, saveCourtyardFlooring } from './courtyard-flooring'
+import { readArcherSkin, saveArcherSkin } from './archer-skin'
 import { hasPaintedSkin, type MovementSkin } from './movement-skin'
 import ScrubField from './components/ui/scrubfield.btsx'
-import { DEFAULT_BOW_RANGE, MIN_BOW_RANGE, MAX_BOW_RANGE, readBowRange, saveBowRange, DEFAULT_WALK_SPEED, MIN_WALK_SPEED, MAX_WALK_SPEED, readWalkSpeed, saveWalkSpeed, DEFAULT_TILE_BRIGHTNESS, MIN_TILE_BRIGHTNESS, MAX_TILE_BRIGHTNESS, readTileBrightness, saveTileBrightness, DEFAULT_LANTERN_RADIUS, MIN_LANTERN_RADIUS, MAX_LANTERN_RADIUS, readLanternRadius, saveLanternRadius, DEFAULT_LANTERN_BRIGHTNESS, MIN_LANTERN_BRIGHTNESS, MAX_LANTERN_BRIGHTNESS, readLanternBrightness, saveLanternBrightness, readLanternColor, saveLanternColor } from './movement-tuning'
+import { readMovementCharacter, saveMovementCharacter, DEFAULT_BOW_RANGE, MIN_BOW_RANGE, MAX_BOW_RANGE, readBowRange, saveBowRange, DEFAULT_WALK_SPEED, MIN_WALK_SPEED, MAX_WALK_SPEED, readWalkSpeed, saveWalkSpeed, DEFAULT_TILE_BRIGHTNESS, MIN_TILE_BRIGHTNESS, MAX_TILE_BRIGHTNESS, readTileBrightness, saveTileBrightness, DEFAULT_LANTERN_RADIUS, MIN_LANTERN_RADIUS, MAX_LANTERN_RADIUS, readLanternRadius, saveLanternRadius, DEFAULT_LANTERN_BRIGHTNESS, MIN_LANTERN_BRIGHTNESS, MAX_LANTERN_BRIGHTNESS, readLanternBrightness, saveLanternBrightness, readLanternColor, saveLanternColor } from './movement-tuning'
 import { ARROW_BACKUP_FORMAT, DEFAULT_ARROW_TUNING, parseArrowBackup, persistArrowTuning, readArrowTuning, type ArrowTuning } from './arrow-tuning'
 import ArrowTuningPanel from './components/lab/ArrowTuningPanel.btsx'
 import { DEFAULT_SLASH_TUNING, SLASH_BACKUP_FORMAT, parseSlashBackup, persistSlashTuning, readSlashTuning, type SlashTuning } from './slash-tuning'
@@ -24,6 +26,18 @@ setup
   const impact = useRef<ImpactScene | null>(null);
   const [status, setStatus] = useState<'loading' | 'ready' | 'unavailable'>('loading');
   const [paused, setPaused] = useState(false);
+  const [character, setCharacter] = useState(readMovementCharacter);
+  const changeCharacter = (value: string) => {
+    const next = saveMovementCharacter(value);
+    impact.current?.setMovementCharacter(next);
+    setCharacter(next);
+  };
+  const [archerSkin, setArcherSkin] = useState(readArcherSkin);
+  const changeArcherSkin = (value: string) => {
+    const next = saveArcherSkin(value);
+    impact.current?.setArcherSkin(next);
+    setArcherSkin(next);
+  };
   const [skin, setSkin] = useState<MovementSkin>('nebula');
   const changeSkin = (value: string) => {
     const next = value === 'charcoal' || (value === 'painted' && hasPaintedSkin) ? value : 'nebula';
@@ -71,6 +85,26 @@ setup
     const range = saveBowRange(value);
     impact.current?.setBowRange(range);
     setBowRange(range);
+  };
+  const [walkInPlace, setWalkInPlace] = useState(false);
+  const changeWalkInPlace = (enabled: boolean) => {
+    impact.current?.setWalkInPlace(enabled);
+    setWalkInPlace(enabled);
+  };
+  const playArcherPreview = (jumpFire = false) => {
+    const scene = impact.current;
+    if (!scene || !(jumpFire ? scene.playArcherJumpFire() : scene.playArcherLanding())) return;
+    setWalkInPlace(false);
+    if (paused) {
+      scene.setPaused(false);
+      setPaused(false);
+    }
+  };
+  const [stepDistance, setStepDistance] = useState(readArcherStepDistance);
+  const changeStepDistance = (value: number) => {
+    const next = saveArcherStepDistance(value);
+    impact.current?.setArcherStepDistance(next);
+    setStepDistance(next);
   };
   const [walkSpeed, setWalkSpeed] = useState(readWalkSpeed);
   const changeWalkSpeed = (value: number) => {
@@ -139,7 +173,11 @@ setup
     impact.current = scene;
     scene?.setSlashTuning(slashTuning);
     scene?.setArrowTuning(arrowTuning);
+    scene?.setMovementCharacter(character);
+    scene?.setArcherSkin(archerSkin);
     scene?.setWalkSpeed(walkSpeed);
+    scene?.setArcherStepDistance(stepDistance);
+    scene?.setWalkInPlace(walkInPlace);
     scene?.setBowRange(bowRange);
     scene?.setCourtyardFlooring(flooring);
     scene?.setTileBrightness(tileBrightness);
@@ -202,7 +240,27 @@ main.impact-workspace
     if effect === 'movement'
       section(class="grid gap-2 p-4" aria-label="Character Movement")
         h2(class="font-semibold") Character Movement
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+          span Character
+          select(value={character} onChange={(event) => changeCharacter(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+            option(value="ms") MS
+            option(value="archer") Archer
+        if character === 'archer'
+          label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+            span Archer Skin
+            select(aria-label="Archer Skin" value={archerSkin} onChange={(event) => changeArcherSkin(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+              option(value="original") Original
+              option(value="gilded-nocturne") Gilded Nocturne
         ScrubField(label="Walk Speed" value={walkSpeed} defaultValue={DEFAULT_WALK_SPEED} min={MIN_WALK_SPEED} max={MAX_WALK_SPEED} step={0.05} suffix="u/s" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeWalkSpeed})
+        if character === 'archer'
+          ScrubField(label="Step Distance" value={stepDistance} defaultValue={DEFAULT_ARCHER_STEP_DISTANCE} min={MIN_ARCHER_STEP_DISTANCE} max={MAX_ARCHER_STEP_DISTANCE} step={0.01} suffix="u" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeStepDistance})
+        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+          span Walk in Place
+          input(type="checkbox" checked={walkInPlace} onChange={(event) => changeWalkInPlace(event.currentTarget.checked)} class="h-4 w-4 cursor-pointer accent-[#f0f0f0]")
+        if character === 'archer'
+          div(class="grid grid-cols-2 gap-2")
+            button(type="button" disabled={status !== 'ready'} onClick={() => playArcherPreview()} class="rounded-md border border-neutral-700 px-3 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-50") Play Landing
+            button(type="button" disabled={status !== 'ready'} onClick={() => playArcherPreview(true)} class="rounded-md border border-neutral-700 px-3 py-2 text-sm font-medium text-neutral-200 hover:bg-neutral-800 disabled:opacity-50") Jump & Fire
         ScrubField(label="Bow Range" value={bowRange} defaultValue={DEFAULT_BOW_RANGE} min={MIN_BOW_RANGE} max={MAX_BOW_RANGE} step={0.05} suffix="u" size="md" className="w-full! min-w-0" accent="#f0f0f0" chipColor="#262626" onChange={changeBowRange})
         label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
           span Flooring
@@ -223,15 +281,19 @@ main.impact-workspace
         label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-1 text-sm text-neutral-200")
           span Lantern Color
           input(type="color" value={lanternColor} onInput={(event) => changeLanternColor(event.currentTarget.value)} class="h-7 w-9 cursor-pointer bg-transparent")
-        label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
-          span MS Skin
-          select(value={skin} onChange={(event) => changeSkin(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
-            option(value="nebula") Nebula
-            option(value="charcoal") Matte Charcoal
-            if hasPaintedSkin
-              option(value="painted") Blender Paint Test
-        p(class="text-sm text-neutral-300") Right-click a spot inside the courtyard to walk there. On touch screens, tap the ground.
-        p(class="text-xs text-neutral-400") Drag to orbit or scroll to zoom. The camera stays centered on MS.
+        if character === 'ms'
+          label(class="flex items-center justify-between gap-2 rounded-md border border-neutral-800 px-2 py-2 text-sm text-neutral-200")
+            span MS Skin
+            select(value={skin} onChange={(event) => changeSkin(event.currentTarget.value)} class="min-w-0 rounded-md border border-neutral-700 bg-neutral-900 px-2 py-1")
+              option(value="nebula") Nebula
+              option(value="charcoal") Matte Charcoal
+              if hasPaintedSkin
+                option(value="painted") Blender Paint Test
+        if walkInPlace
+          p(class="text-sm text-neutral-300") Walk preview is on. Turn it off to move or attack.
+        else
+          p(class="text-sm text-neutral-300") Right-click a spot inside the courtyard to walk there. On touch screens, tap the ground.
+        p(class="text-xs text-neutral-400") Drag to orbit or scroll to zoom. The camera stays centered on your character.
         p(class="text-xs text-neutral-400") Right-click SV to attack. Courtyard shots use your saved Ranged Arrow effects. Move within Bow Range to keep firing. Out of range, firing pauses until you return.
     else
       if effect === 'arrow'

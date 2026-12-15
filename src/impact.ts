@@ -1,4 +1,7 @@
+import type { ArcherSkin } from './archer-skin'
+import { archerLandingLift } from './archer-landing'
 import type { CourtyardLight } from './courtyard-light'
+import type { MovementCharacter } from './movement-tuning'
 import type { CourtyardFlooring } from './courtyard-flooring'
 import type { MovementSkin } from './movement-skin'
 import { createCharacterMovement } from './character-movement'
@@ -42,14 +45,20 @@ export interface ImpactScene {
   setCameraView(view: StageCameraView): void
   resetMovement(): void
   setWalkSpeed(speed: number): void
+  setArcherStepDistance(distance: number): void
+  setWalkInPlace(enabled: boolean): void
+  playArcherLanding(): boolean
+  playArcherJumpFire(): boolean
   setBowRange(radius: number): void
   setCourtyardFlooring(flooring: CourtyardFlooring): void
-  setCourtyardLight(light: CourtyardLight): void
   setTileBrightness(brightness: number): void
+  setCourtyardLight(light: CourtyardLight): void
   setLanternRadius(radius: number): void
   setLanternBrightness(brightness: number): void
   setLanternColor(color: string): void
+  setArcherSkin(skin: ArcherSkin): void
   setMovementSkin(skin: MovementSkin): void
+  setMovementCharacter(character: MovementCharacter): void
   burst(tuning?: ImpactTuning): void
   setEffect(effect: LabEffect): void
   shootArrow(): void
@@ -412,7 +421,9 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       cancelFrame()
       renderScene()
     },
+    setArcherSkin(skin) { movement.setArcherSkin(skin) },
     setMovementSkin(skin) { movement.setSkin(skin) },
+    setMovementCharacter(character) { movement.setCharacter(character) },
     setBowRange(radius) {
       const now = performance.now()
       movement.setBowRange(radius, pausedTime ?? now - timeOffset)
@@ -441,6 +452,27 @@ export function createImpactScene(canvas: HTMLCanvasElement): ImpactScene | null
       movement.setLanternColor(color)
       if (effect === 'movement') renderScene()
     },
+    playArcherJumpFire() {
+      if (effect !== 'movement') return false
+      const now = performance.now()
+      if (!movement.playArcherJumpFire(pausedTime ?? now - timeOffset)) return false
+      if (pausedTime === null && frame === null) draw(now)
+      return true
+    },
+    playArcherLanding() {
+      if (effect !== 'movement') return false
+      const now = performance.now()
+      if (!movement.playArcherLanding(pausedTime ?? now - timeOffset, top => archerLandingLift(top, camera))) return false
+      if (pausedTime === null && frame === null) draw(now)
+      return true
+    },
+    setWalkInPlace(enabled) {
+      movement.setWalkInPlace(enabled)
+      if (effect !== 'movement') return
+      if (pausedTime !== null) renderScene()
+      else if (frame === null) draw(performance.now())
+    },
+    setArcherStepDistance(distance) { movement.setArcherStepDistance(distance) },
     setWalkSpeed(speed) {
       movement.setSpeed(speed)
     },

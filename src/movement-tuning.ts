@@ -1,3 +1,23 @@
+export type MovementCharacter = 'ms' | 'archer'
+
+const CHARACTER_STORAGE_KEY = 'poe.character-movement.character.v1'
+
+export function normalizeMovementCharacter(value: string | null): MovementCharacter {
+  return value === 'archer' ? 'archer' : 'ms'
+}
+
+export function readMovementCharacter(): MovementCharacter {
+  try { return normalizeMovementCharacter(localStorage.getItem(CHARACTER_STORAGE_KEY)) }
+  catch { return 'ms' }
+}
+
+export function saveMovementCharacter(value: string): MovementCharacter {
+  const character = normalizeMovementCharacter(value)
+  try { localStorage.setItem(CHARACTER_STORAGE_KEY, character) }
+  catch { /* The selector still works without browser storage. */ }
+  return character
+}
+
 export const MIN_WALK_SPEED = 0.5
 export const DEFAULT_WALK_SPEED = 2.45
 export const MAX_WALK_SPEED = 5.5
@@ -170,4 +190,33 @@ export function saveLanternColor(value: string) {
   try { localStorage.setItem(LANTERN_COLOR_STORAGE_KEY, color) }
   catch { /* Keep live tuning available if browser storage is blocked. */ }
   return color
+}
+
+export const MIN_ARCHER_STEP_DISTANCE = 0.35
+export const DEFAULT_ARCHER_STEP_DISTANCE = 0.71
+export const MAX_ARCHER_STEP_DISTANCE = 1.5
+const ARCHER_STEP_KEY = 'poe.character-movement.archer-step-distance.v1'
+
+export function normalizeArcherStepDistance(value: number) {
+  return Number.isFinite(value)
+    ? Math.max(MIN_ARCHER_STEP_DISTANCE, Math.min(MAX_ARCHER_STEP_DISTANCE, value))
+    : DEFAULT_ARCHER_STEP_DISTANCE
+}
+
+export function archerWalkRate(speed: number, stepDistance: number) {
+  return normalizeWalkSpeed(speed) / DEFAULT_WALK_SPEED
+    * DEFAULT_ARCHER_STEP_DISTANCE / normalizeArcherStepDistance(stepDistance)
+}
+
+export function readArcherStepDistance() {
+  try {
+    const stored = localStorage.getItem(ARCHER_STEP_KEY)
+    return stored === null ? DEFAULT_ARCHER_STEP_DISTANCE : normalizeArcherStepDistance(Number(stored))
+  } catch { return DEFAULT_ARCHER_STEP_DISTANCE }
+}
+
+export function saveArcherStepDistance(value: number) {
+  const distance = normalizeArcherStepDistance(value)
+  try { localStorage.setItem(ARCHER_STEP_KEY, String(distance)) } catch { /* Preview still updates. */ }
+  return distance
 }

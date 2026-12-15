@@ -57,30 +57,30 @@ export function createCourtyardArchery(
         console.warn('Could not load the courtyard archer.', error)
       }).finally(() => { pending = false })
     },
-    update(now: number, player: THREE.Vector3, enemy: THREE.Vector3, aim: THREE.Vector3, selected: boolean, ready: boolean, steps?: ArcherSteps) {
+    update(now: number, player: THREE.Vector3, enemy: THREE.Vector3, aim: THREE.Vector3, selected: boolean, ready: boolean, steps?: ArcherSteps, alternate = false) {
       rangeRing.position.copy(player).setY(.02)
       rangeMaterial.opacity = selected ? .58 : .24
-      const armed = ready && archer !== undefined
+      const armed = ready && (alternate || archer !== undefined)
       const age = now - shotTime
-      if (archer) archer.frame.visible = armed
-      if (armed && archer) {
+      if (archer) archer.frame.visible = armed && !alternate
+      if (armed) {
         if (aimingSince === -Infinity) aimingSince = now
         forward.subVectors(enemy, player).setY(0).normalize()
         origin.copy(player).addScaledVector(forward, .36).setY(1.17)
         const recoil = age < 145 ? 1 - THREE.MathUtils.smoothstep(age, 0, 145) : 0
         if (now - aimingSince >= WINDUP_MS && age >= SHOT_INTERVAL_MS && launch(now, origin, aim)) {
           shotTime = now
-          archer.pose(origin, forward, 1, 0, steps)
+          if (!alternate) archer?.pose(origin, forward, 1, 0, steps)
           lastPosedAge = 0
         } else if (Math.min(age, BOW_RELEASE_MS) !== lastPosedAge || !readyPosition.equals(player) || now === aimingSince || steps !== undefined || hadSteps) {
           lastPosedAge = Math.min(age, BOW_RELEASE_MS)
-          archer.pose(origin, forward, recoil, age, steps)
+          if (!alternate) archer?.pose(origin, forward, recoil, age, steps)
         }
         readyPosition.copy(player)
         hadSteps = steps !== undefined
       } else aimingSince = -Infinity
 
-      return { armed, active: armed }
+      return { armed: armed && !alternate, active: armed }
     },
     clear() {
       aimingSince = shotTime = lastPosedAge = -Infinity
